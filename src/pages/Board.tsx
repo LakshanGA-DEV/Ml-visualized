@@ -4,6 +4,9 @@ import { MODULES, TOPICS } from '../content/topics'
 import { useStore } from '../store'
 
 const FILES = 'abcdefgh'
+// Start loading the topic page code as soon as the pointer heads for a square.
+let prefetched = false
+const prefetch = () => { if (!prefetched) { prefetched = true; void import('./TopicPage') } }
 
 export default function Board() {
   const progress = useStore(s => s.progress)
@@ -27,7 +30,8 @@ export default function Board() {
           <input id="search" className="search" type="search" placeholder="Find a topic, e.g. lasso or M057" value={q} onChange={e => setQ(e.target.value)} />
           {last && <Link className="btn primary" to={`/t/${last}`}>Resume {last}</Link>}
         </div>
-      </section>
+ </section>
+      {match && <p className="hint" role="status" style={{ margin: '0 0 12px' }}>{match.size ? `${match.size} square${match.size === 1 ? '' : 's'} match "${q.trim()}". Others are dimmed.` : `No topic matches "${q.trim()}". Try a code like M057 or a word like tree.`}</p>}
 
       <div className="board" role="list" aria-label="Topic board">
         {MODULES.map((m, col) => {
@@ -45,7 +49,7 @@ export default function Board() {
                   const done = p.every(Boolean)
                   const cls = ['square', (col + row) % 2 === 0 ? 'light' : 'dark', done ? 'done' : '', match && !match.has(t.code) ? 'dim' : ''].join(' ')
                   return (
-                    <Link key={t.code} to={`/t/${t.code}`} className={cls} aria-label={`${t.code} ${t.title}${done ? ', finished' : ''}`}>
+                    <Link key={t.code} to={`/t/${t.code}`} className={cls} onMouseEnter={prefetch} onFocus={prefetch} onTouchStart={prefetch} aria-label={`${t.code} ${t.title}${done ? ', finished' : ''}`}>
                       <span className="s-code">{t.code}</span>
                       <span className="pips" aria-hidden="true">{p.map((on, i) => <i key={i} className={on ? 'on' : ''} />)}</span>
                       <span className="s-title">{t.title}</span>

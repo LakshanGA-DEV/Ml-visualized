@@ -11,7 +11,7 @@
   --line-soft: #232d50;
   --chalk: #e8ebf4;
   --chalk-2: #a7b0cc;
-  --chalk-3: #7c86a8;
+  --chalk-3: #909abb; /* ≥ 4.5:1 on every surface incl. light squares */
   --gold: #f0b429;
   --gold-ink: #1b1505;
   --cyan: #3dd6d0;
@@ -303,3 +303,5 @@ pre.syntax { margin: 0; padding: 10px 12px; background: var(--panel); border-rad
   .topic-nav { margin-left: 0; }
 }
 .algo-card { display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; font: inherit; border: 1px solid var(--line-soft); }
+.algo-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: -4px 0 14px; font-size: 13.5px; color: var(--chalk-2); }
+.algo-pick select { background: var(--sq-dark); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 6px 8px; color: var(--chalk); max-width: 100%; }

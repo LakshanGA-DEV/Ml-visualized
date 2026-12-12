@@ -266,7 +266,7 @@ export const silhouette: Algo = {
       const a = own.length ? mean(own.map(j => d(i, j))) : 0
       let b = Infinity, bc = -1
       for (let c = 0; c < k; c++) { if (c === lab[i]) continue; const m = range(pts.length).filter(j => lab[j] === c); if (!m.length) continue; const v = mean(m.map(j => d(i, j))); if (v < b) { b = v; bc = c } }
-      const si = own.length ? (b - a) / Math.max(a, b) : 0
+      const si = own.length && Math.max(a, b) > 1e-12 && Number.isFinite(b) ? (b - a) / Math.max(a, b) : 0
       s.push(si)
       const snap = s.slice()
       if (i < 24) rec.f(() => ({
@@ -330,7 +330,7 @@ export const pca: Algo = {
       rec.f(() => ({ line: 5, note: `Multiplying by S pulls v toward the direction of most variance (turned ${fmt(ang, 2)}°).`, vars: { t, v: `(${fmt(vv[0])}, ${fmt(vv[1])})`, '||Sv||': fmt(lam, 3) }, row: [t + 1, fmt(vv[0]), fmt(vv[1]), fmt(ang, 3)], panels: [base({ lines: [{ ...vec(prev), tone: 'muted', dash: true, w: 1.5 }, vec(vv)] })] }))
     }
     const l1 = v[0] * (sxx * v[0] + sxy * v[1]) + v[1] * (sxy * v[0] + syy * v[1])
-    const tot = sxx + syy
+    const tot = sxx + syy || 1e-12
     const v2 = [-v[1], v[0]]
     rec.f(() => ({ line: 6, note: `PC1 explains ${fmt((100 * l1) / tot, 1)}% of the variance. PC2 is perpendicular and holds the rest.`, vars: { 'λ1': fmt(l1, 3), 'λ2': fmt(tot - l1, 3), explained: `${fmt((100 * l1) / tot, 1)}%` }, panels: [base({ lines: [vec(v), vec(v2, 'cyan')] }), { kind: 'bars', title: 'Explained variance ratio', domain: [0, 1], items: [{ label: 'PC1', value: l1 / tot, tone: 'accent' }, { label: 'PC2', value: (tot - l1) / tot, tone: 'cyan' }] }] }))
     const Z = X.map(q => q[0] * v[0] + q[1] * v[1])

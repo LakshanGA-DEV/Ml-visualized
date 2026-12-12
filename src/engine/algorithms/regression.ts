@@ -1,5 +1,5 @@
 import { linearish, wave } from '../datasets'
-import { extent, lstsq, mean, median, polyEval, polyRow, quantile, range, rng, sampleCurve } from '../math'
+import { extent, lstsq, mean, median, polyEval, polyRow, quantile, r2score, range, rng, sampleCurve } from '../math'
 import { buildTree, predictTree, type TreeNode } from '../models'
 import { fmt, pts2scene } from '../scene'
 import type { Algo, PlanePanel, Pt, RunResult, TreeNode as VNode, XY } from '../types'
@@ -66,7 +66,7 @@ export const ols: Algo = {
     rec.f(() => ({ line: 8, note: `The normal equation gives w = ${fmt(w0)}, b = ${fmt(b0)}. Gradient descent reached w = ${fmt(w)}, b = ${fmt(b)}.`, vars: { 'w (closed)': fmt(w0), 'b (closed)': fmt(b0), 'w (GD)': fmt(w), 'b (GD)': fmt(b) }, panels: [scene(), lossPanel()] }))
     const fitted = X.map(x => w0 * x + b0), res = Y.map((y, i) => y - fitted[i])
     const fe = extent(fitted.map((f, i) => ({ x: f, y: res[i] })))
-    const r2 = 1 - res.reduce((s, v) => s + v * v, 0) / Y.reduce((s, v) => s + (v - mean(Y)) ** 2, 0)
+    const r2 = r2score(Y, fitted)
     rec.f(() => ({ line: 9, note: 'Residuals vs fitted values should look like a structureless band around 0. A curve or a funnel means an assumption is broken.', vars: { R2: fmt(r2) }, panels: [{ kind: 'plane', title: 'Residuals vs fitted', x: fe.x, y: fe.y, xLabel: 'fitted ŷ', yLabel: 'residual', lines: [{ x1: fe.x[0], y1: 0, x2: fe.x[1], y2: 0, tone: 'muted', dash: true }], points: fitted.map((f, i) => ({ x: f, y: res[i], c: -1, tone: 'c1' as const })) }] }))
     return { headline: `ŷ = ${fmt(w0)}·x + ${fmt(b0)}  (R² = ${fmt(r2)})`, metrics: { w: fmt(w0), b: fmt(b0), 'R²': fmt(r2), 'final MSE': fmt(mse()) }, columns: ['epoch', 'w', 'b', 'MSE'] }
   },
@@ -273,7 +273,7 @@ export const treereg: Algo = {
     const draw = (t: TreeNode, active: string) => {
       const f = (x: number) => predictTree(t, [x])
       return [
-        { kind: 'plane' as const, x: e.x, y: e.y, rects: [{ x1: rg[active][0], x2: rg[active][1], y1: e.y[0], y2: e.y[1], tone: 'accent' as const, o: 0.08, fill: true }], paths: [{ pts: sampleCurve(e.x, f, 300), tone: 'accent' as const, w: 2.5 }], points: pts2scene(pts, () => ({ c: -1, tone: 'c0' })) },
+        { kind: 'plane' as const, x: e.x, y: e.y, rects: [{ x1: rg[active][0], x2: rg[active][1], y1: e.y[0], y2: e.y[1], tone: 'accent' as const, o: 0.08, fill: true }], paths: [{ pts: sampleCurve(e.x, f, 200), tone: 'accent' as const, w: 2.5 }], points: pts2scene(pts, () => ({ c: -1, tone: 'c0' })) },
         { kind: 'tree' as const, nodes: toVisualTree(t, nd => fmt(nd.value, 2), ['x'], active) },
       ]
     }
@@ -350,8 +350,8 @@ export const gbrt: Algo = {
         line: mm < 3 ? 3 + mm : 6, note: `Stage ${mm + 1}: a depth-${p.depth} tree fits the ${quant ? 'pseudo-residuals' : 'residuals'}; the ensemble adds ${p.lr}× its output. Loss ${fmt(L)}.`,
         vars: { m: mm + 1, loss: fmt(L), trees: mm + 1 }, row: [mm + 1, fmt(L)],
         panels: [
-          { kind: 'plane', title: 'Ensemble prediction F(x)', x: e.x, y: e.y, paths: [{ pts: sampleCurve(e.x, predict, 300), tone: 'accent', w: 2.5 }], points: pts2scene(pts, () => ({ c: -1, tone: 'c0' })) },
-          { kind: 'plane', title: `What tree ${mm + 1} learned`, x: e.x, y: gE.y, xLabel: 'x', yLabel: quant ? 'pseudo-residual' : 'residual', paths: [{ pts: sampleCurve(e.x, step, 300), tone: 'cyan', w: 2 }], lines: [{ x1: e.x[0], y1: 0, x2: e.x[1], y2: 0, tone: 'muted', dash: true }], points: grad.map((v, i) => ({ x: pts[i].x, y: v, c: -1, tone: 'c1' as const, r: 3 })) },
+          { kind: 'plane', title: 'Ensemble prediction F(x)', x: e.x, y: e.y, paths: [{ pts: sampleCurve(e.x, predict, 160), tone: 'accent', w: 2.5 }], points: pts2scene(pts, () => ({ c: -1, tone: 'c0' })) },
+          { kind: 'plane', title: `What tree ${mm + 1} learned`, x: e.x, y: gE.y, xLabel: 'x', yLabel: quant ? 'pseudo-residual' : 'residual', paths: [{ pts: sampleCurve(e.x, step, 160), tone: 'cyan', w: 2 }], lines: [{ x1: e.x[0], y1: 0, x2: e.x[1], y2: 0, tone: 'muted', dash: true }], points: grad.map((v, i) => ({ x: pts[i].x, y: v, c: -1, tone: 'c1' as const, r: 3 })) },
           { kind: 'plane', title: 'Training loss', x: [0, +p.stages], y: [0, Math.max(...ch.map(c => c[1])) * 1.05], xLabel: 'stage', yLabel: 'loss', paths: [{ pts: ch, tone: 'accent', w: 2 }] },
         ],
       }))
@@ -395,7 +395,7 @@ export const forestreg: Algo = {
       if (b < 10 || b === +p.trees - 1 || b % 5 === 0) rec.f(() => ({
         line: bb === 0 ? 3 : 4, note: `Tree ${bb + 1} sees a bootstrap sample (bigger dots were drawn more than once; ${oob} points were left out). The orange line averages all trees so far.`,
         vars: { b: bb + 1, 'out-of-bag': oob, 'ensemble MSE': fmt(mse) }, row: [bb + 1, oob, fmt(mse)],
-        panels: [{ kind: 'plane', x: e.x, y: e.y, paths: [...ts.slice(-6).map(t => ({ pts: sampleCurve(e.x, x => predictTree(t, [x]), 200), tone: 'muted' as const, w: 1, o: 0.6 })), { pts: sampleCurve(e.x, x => mean(ts.map(t => predictTree(t, [x]))), 300), tone: 'accent', w: 2.5 }], points: pts.map((q, i) => ({ x: q.x, y: q.y, c: -1, tone: cnt[i] ? 'c0' : 'muted', r: 2.5 + cnt[i] * 1.6, o: cnt[i] ? 1 : 0.4 })) }],
+        panels: [{ kind: 'plane', x: e.x, y: e.y, paths: [...ts.slice(-6).map(t => ({ pts: sampleCurve(e.x, x => predictTree(t, [x]), 100), tone: 'muted' as const, w: 1, o: 0.6 })), { pts: sampleCurve(e.x, x => mean(ts.map(t => predictTree(t, [x]))), 160), tone: 'accent', w: 2.5 }], points: pts.map((q, i) => ({ x: q.x, y: q.y, c: -1, tone: cnt[i] ? 'c0' : 'muted', r: 2.5 + cnt[i] * 1.6, o: cnt[i] ? 1 : 0.4 })) }],
       }))
     }
     const mse = mean(pts.map(q => (q.y - avg(q.x)) ** 2))
