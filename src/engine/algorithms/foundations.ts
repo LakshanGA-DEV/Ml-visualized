@@ -185,7 +185,7 @@ export const kfold: Algo = {
       folds = range(k).map(f => ({ va: range(n).filter(i => fid[i] === f), tr: range(n).filter(i => fid[i] !== f) }))
     }
     const scores: number[] = []
-    const grid = (upto: number) => ({ kind: 'heat' as const, title: 'Rows = folds, columns = samples (in time order)', rows: folds.map((_, f) => `fold ${f + 1}`), cols: range(n).map(i => (i % 5 === 0 ? String(i) : '')), scale: 'class' as const, values: folds.map((fd, f) => range(n).map(i => (f > upto ? null : fd.va.includes(i) ? 1 : fd.tr.includes(i) ? 0 : null))), texts: folds.map((_, f) => range(n).map(i => (f <= upto ? String(y[i]) : null))) })
+    const grid = (upto: number) => ({ kind: 'heat' as const, title: 'Rows = folds, columns = samples (in time order)', legend: [{ tone: 'c0' as const, label: 'train' }, { tone: 'c1' as const, label: 'validation' }], rows: folds.map((_, f) => `fold ${f + 1}`), cols: range(n).map(i => (i % 5 === 0 ? String(i) : '')), scale: 'class' as const, values: folds.map((fd, f) => range(n).map(i => (f > upto ? null : fd.va.includes(i) ? 1 : fd.tr.includes(i) ? 0 : null))), texts: folds.map((_, f) => range(n).map(i => (f <= upto ? String(y[i]) : null))) })
     folds.forEach((fd, f) => {
       const w = logisticFit(fd.tr.map(i => [pts[i].x, pts[i].y]), fd.tr.map(i => y[i]), { epochs: 200 })
       const sc = mean(fd.va.map(i => ((logisticProba(w, [pts[i].x, pts[i].y]) >= 0.5 ? 1 : 0) === y[i] ? 1 : 0)))

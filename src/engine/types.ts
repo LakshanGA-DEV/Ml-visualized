@@ -68,6 +68,7 @@ export interface HeatPanel {
   fmt?: number
   texts?: (string | null)[][]
   highlight?: XY[]
+  legend?: LegendItem[]
 }
 
 export interface GridCell { kind?: 'wall' | 'goal' | 'pit' | 'start'; v?: number; arrow?: 'U' | 'D' | 'L' | 'R' | null }

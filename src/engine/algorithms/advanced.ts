@@ -1,6 +1,6 @@
 import { gridWorld, linearish, moons, series } from '../datasets'
 import { argmax, extent, lstsq, mean, quantile, range, rng, sampleCurve, sigmoid } from '../math'
-import { labels, logisticFit, logisticProba, toXY } from '../models'
+import { binaryLabels, logisticFit, logisticProba, toXY } from '../models'
 import { classLegend, fmt, pts2scene } from '../scene'
 import type { Algo, GridCell, GridData, PlanePanel, Pt, XY } from '../types'
 
@@ -79,6 +79,10 @@ export const reckit: Algo = {
     const recs = String(p.recs).split(',').map(s => s.trim()).filter(Boolean)
     const rel = new Set(String(p.rel).split(',').map(s => s.trim()).filter(Boolean))
     const k = Math.min(+p.k, recs.length)
+    if (!k || !rel.size) {
+      rec.f(() => ({ line: 1, note: 'Add at least one recommended item and one item the user liked to compute ranking metrics.', panels: [] }))
+      return { headline: 'Need a ranked list and at least one relevant item' }
+    }
     let hits = 0, dcg = 0
     const idcg = range(Math.min(k, rel.size)).reduce((s, i) => s + 1 / Math.log2(i + 2), 0)
     recs.slice(0, k).forEach((it, i) => {
@@ -144,9 +148,14 @@ export const active: Algo = {
     '    ask the human for y[i]; move i to labelled',
   ],
   run(pts: Pt[], p, rec) {
-    const X = toXY(pts), y = labels(pts), e = extent(pts), g = rng(5)
+    const X = toXY(pts), y = binaryLabels(pts).y, e = extent(pts), g = rng(5)
+    if (y.indexOf(0) < 0 || y.indexOf(1) < 0) {
+      rec.f(() => ({ line: 1, note: 'Active learning here needs at least two classes in the pool. Add points of a second class.', panels: [{ kind: 'plane', x: e.x, y: e.y, points: pts2scene(pts) }] }))
+      return { headline: 'Need two classes to start' }
+    }
     const lab = [y.indexOf(0), y.indexOf(1)]
-    for (let q = 0; q < +p.queries; q++) {
+    const Q = Math.min(+p.queries, pts.length - 2)
+    for (let q = 0; q < Q; q++) {
       const w = logisticFit(lab.map(i => [X[i][0], X[i][1], X[i][0] * X[i][1]]), lab.map(i => y[i]), { epochs: 200, lr: 0.5 })
       const pr = (x: number[]) => logisticProba(w, [x[0], x[1], x[0] * x[1]])
       const pool = range(pts.length).filter(i => !lab.includes(i))

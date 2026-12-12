@@ -11,6 +11,8 @@ interface State {
   params: Record<string, Params>
   preset: Record<string, string>
   custom: Record<string, AnyData>
+  speed: number
+  setSpeed: (s: number) => void
   toggleCheck: (code: string, i: number) => void
   visit: (code: string) => void
   setParams: (algoId: string, p: Params) => void
@@ -38,6 +40,8 @@ export const useStore = create<State>()(
       params: {},
       preset: {},
       custom: {},
+      speed: 4,
+      setSpeed: speed => set({ speed }),
       toggleCheck: (code, i) => set(s => {
         const cur = s.progress[code]?.slice() ?? [false, false, false, false]
         cur[i] = !cur[i]
@@ -45,11 +49,8 @@ export const useStore = create<State>()(
       }),
       visit: code => set({ lastVisited: code }),
       setParams: (algoId, p) => set(s => ({ params: { ...s.params, [algoId]: p } })),
-      setPreset: (algoId, id) => set(s => {
-        const custom = { ...s.custom }
-        if (id !== 'custom') delete custom[algoId]
-        return { preset: { ...s.preset, [algoId]: id }, custom }
-      }),
+      // switching to a preset keeps your data, so you can come back to it from the Data menu
+      setPreset: (algoId, id) => set(s => ({ preset: { ...s.preset, [algoId]: id } })),
       setCustom: (algoId, d) => set(s => {
         const custom = { ...s.custom }
         if (d === undefined) delete custom[algoId]

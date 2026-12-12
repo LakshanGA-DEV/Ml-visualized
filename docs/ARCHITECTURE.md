@@ -12,16 +12,21 @@
 ```
 user changes a slider
   → useRun() debounces 180 ms and builds { algoId, data, params, seed }
-  → engine.run() posts it to the worker and starts an 8 s watchdog
+  → engine.run() uses "latest wins" scheduling: while one run is in flight, a newer request
+    replaces any queued one, so dragging a slider never builds a backlog of stale work
+  → the request is posted to the worker and an 8 s watchdog starts
   → worker: registry.runAlgo()
        sanitizeParams()       clamp numbers, reject unknown options
        algo.run(data, p, rec) records Frames through rec.f(() => frame)
+       compactFrames()        rounds drawing coordinates so traces stay small
   → Trace { code, frames, columns, headline, metrics, ms, truncated }
   → main thread keeps only the latest request's answer (stale ones are dropped)
   → usePlayer() replays frames; stickyPanels() reuses the last picture for frames without panels
 ```
 
-If the watchdog fires, the worker is terminated and recreated, and the UI tells you how to make the run smaller. A run can never lock the tab.
+If the watchdog fires, the worker is terminated and recreated, and the UI tells you how to make the run smaller. A run can never lock the tab. Complexity benchmarks run in a second worker, so measuring never delays the visualiser.
+
+When settings change while you are looking at the final step, the new run opens on its final step too; otherwise it restarts and autoplays (unless the system asks for reduced motion).
 
 ## 3. Contracts (src/engine/types.ts)
 
@@ -56,7 +61,18 @@ The categorical palette was checked with a colour-vision-deficiency validator ag
 4. Add presets (seeded generators) and a `complexity` block. Use `sizes: []` when a benchmark would be meaningless.
 5. `npm test`: the smoke test runs every preset, checks line numbers, row widths and that no number is NaN or infinite.
 
-## 6. Delivery workflow
+## 6. Performance and quality guards
+
+| Guard | Where |
+|---|---|
+| Every default trace < 500 KB and < 1 s to compute | `tests/robustness.test.ts` |
+| No crash, hang, NaN or ∞ on tiny, duplicate, one-class, huge-number or max-setting inputs | `tests/robustness.test.ts` |
+| Every page, every topic summary and every visualiser tab renders | `tests/render.test.tsx` |
+| KaTeX (~260 kB) loads only when a summary is opened; the topic page code is prefetched when you hover a square | `components/TeX.tsx`, `pages/Board.tsx` |
+| A broken panel shows a message instead of breaking the page | `PanelBoundary` in `viz/Panels.tsx` |
+| Muted text meets 4.5:1 contrast on every surface | `--chalk-3` in `styles/app.css` |
+
+## 7. Delivery workflow
 
 ```
 feature branch → PR → GitHub Actions (npm ci, npm test, npm run build)
@@ -65,8 +81,10 @@ feature branch → PR → GitHub Actions (npm ci, npm test, npm run build)
 
 `vite.config.ts` uses `base: './'` and the router uses hash URLs, so the built site works under any Pages path.
 
-## 7. Known limits
+## 8. Known limits
 
 - Visualisers favour small, readable inputs: up to 400 points, 600 values, 60 table rows.
 - Some advanced topics use simplified from-scratch versions (see README). The summaries give the real library syntax.
 - Progress lives in `localStorage`, so it is per browser and per device.
+- The main thread also loads the engine registry (for parameter and preset metadata), so engine code ships twice: once in the page chunk and once in the worker. Splitting metadata from run code would remove the duplicate.
+- No linter is configured yet; type checking (`tsc`) and tests are the current gates.

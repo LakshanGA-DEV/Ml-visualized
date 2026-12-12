@@ -6,7 +6,7 @@ import * as evl from './algorithms/evaluation'
 import * as fnd from './algorithms/foundations'
 import * as reg from './algorithms/regression'
 import * as uns from './algorithms/unsupervised'
-import type { Algo, AnyData, Params, Trace } from './types'
+import type { Algo, AnyData, Frame, Params, Trace } from './types'
 import { Rec } from './types'
 
 const isAlgo = (v: unknown): v is Algo => !!v && typeof v === 'object' && 'run' in (v as object) && 'code' in (v as object)
@@ -38,6 +38,22 @@ export function sanitizeParams(a: Algo, p: Params): Params {
   return out
 }
 
+/** Round drawing coordinates so traces stay small (they cross the worker boundary every run). */
+function compact(v: unknown): unknown {
+  if (typeof v === 'number') {
+    if (Number.isInteger(v)) return v
+    const a = Math.abs(v), f = a >= 100 ? 100 : a >= 1 ? 1e4 : 1e6
+    return Math.round(v * f) / f
+  }
+  if (Array.isArray(v)) { for (let i = 0; i < v.length; i++) v[i] = compact(v[i]); return v }
+  if (v && typeof v === 'object') { const o = v as Record<string, unknown>; for (const k in o) o[k] = compact(o[k]); return o }
+  return v
+}
+const shared = new WeakSet<object>()
+function compactFrames(frames: Frame[]) {
+  for (const f of frames) for (const p of f.panels) { if (!shared.has(p)) { compact(p); shared.add(p) } }
+}
+
 export function runAlgo(id: string, data: AnyData | undefined, params: Params, record = true, seed = 7): Trace {
   const a = ALGO_BY_ID[id]
   if (!a) throw new Error(`Unknown algorithm "${id}"`)
@@ -46,6 +62,7 @@ export function runAlgo(id: string, data: AnyData | undefined, params: Params, r
   const t0 = performance.now()
   const res = a.run(d, sanitizeParams(a, params), rec)
   const ms = performance.now() - t0
+  if (record) compactFrames(rec.frames)
   return { ...res, algoId: id, code: a.code, frames: rec.frames, truncated: rec.truncated, ms }
 }
 
