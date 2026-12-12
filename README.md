@@ -1,1 +1,94 @@
-# Ml-visualized
+# ML Visualized
+
+Step through 85 machine-learning topics the way Python Tutor steps through code. Every topic opens a page where you can:
+
+- **Visualize**: the algorithm's code runs line by line. A gold arrow shows the current line, the variables panel shows what changed, the canvas redraws, and a step table records the intermediate values.
+- **Read the summary**: intuition → why it exists → how it works → example → maths → Python syntax → what to watch out for → a practice task.
+- **See the complexity**: Big-O time and space, plus a live benchmark that times the real algorithm in your browser and compares it with the theoretical curve.
+- **Solve your own problem**: click points onto a canvas or paste CSV, tables, baskets, ratings or a grid world. The same algorithm then solves *your* data step by step.
+
+The home screen is a chess board. The 8 modules are the 8 files (a–h), and each topic is a square. Squares fill in as you complete the 4-step finish-a-topic checklist, and a ♞ marks where you left off.
+
+The **Problem Lab** reads the shape of pasted numbers (one column, x/y, or x/y/class). It suggests the kinds of problem the data fits, then opens the right visualiser with your data loaded.
+
+## Coverage
+
+| | |
+|---|---|
+| Topics with a summary | 85 / 85 (M001–M085) |
+| Step-by-step visualisers | 58, covering all 85 topics (some visualisers serve several related topics) |
+| Visualisers with a scaling benchmark | 28 |
+| Automated tests | 116 (algorithm correctness, every preset of every visualiser, content integrity, parsers) |
+
+Some topics are taught with **simplified from-scratch versions**, not the real libraries:
+
+- XGBoost and LightGBM are shown through the GBDT visualiser with an XGBoost-style leaf penalty λ.
+- SHAP is shown as exact Shapley values on a 3-feature model.
+- MLflow is shown through a reproducibility-with-seeds demo.
+
+Each summary gives the real library syntax.
+
+## Tech stack
+
+| Layer | Choice | Why |
+|---|---|---|
+| Build | Vite 8 + TypeScript 7 | Fast dev server, typed code, static output |
+| UI | React 18 + React Router (hash routes) | Component model; hash routes work on GitHub Pages without server config |
+| Engine | Plain TypeScript in a **Web Worker** | Algorithms never block the UI; a watchdog kills and restarts runs that take more than 8 s |
+| Drawing | Hand-written SVG + `d3-scale` | Full control over the scene; no heavy chart library |
+| Maths | KaTeX | Proper formula rendering |
+| State | Zustand + `localStorage` | Progress, settings and your data are saved in the browser |
+| Tests | Vitest | Runs the same engine code the browser runs |
+| CI/CD | GitHub Actions → GitHub Pages | Every push to `main` is tested, built and deployed |
+
+## Architecture
+
+```
+            ┌──────────────────────────── main thread ───────────────────────────┐
+ Board ──►  │ TopicPage ── useRun(algo, data, params) ──► engine client (Promise) │
+ Lab   ──►  │   │  Visualize: CodePanel · VarsPanel · Player · PanelView · Table   │
+            │   │  Summary · Complexity · DataEditor (your problem)                │
+            └───┼───────────────────────────────────────▲──────────────────────────┘
+                │ postMessage {run | bench}             │ Trace {frames, result}
+            ┌───▼──────────────────── Web Worker ───────┴──────────────────────────┐
+            │ registry.runAlgo(id, data, params)                                   │
+            │   algo.run(data, params, rec)  ──►  rec.f(() => Frame) …             │
+            │   Frame = { line, note, vars, row, panels: [plane | tree | heat |    │
+            │             grid | bars | dendro | table] }                          │
+            └──────────────────────────────────────────────────────────────────────┘
+```
+
+The key idea: **algorithms emit scenes, not pixels.** Each visualiser is a pure function. It records frames that describe *what* to show (points, lines, regions, a tree, a heatmap). Seven generic renderers know *how* to draw them, so adding a topic means writing one tracer and no UI code.
+
+More detail, including the data flow, how a run stays responsive, and how to add a visualiser, is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Run it locally
+
+```bash
+npm install
+npm run dev        # http://localhost:5173
+npm test           # 116 tests
+npm run build      # typecheck + production build into dist/
+```
+
+Requires Node 20.19+ (22 recommended).
+
+## Project layout
+
+```
+src/
+  engine/            pure algorithm code (no React)
+    types.ts         Frame, Panel, Trace, Algo contracts
+    math.ts          seeded RNG, linear algebra helpers
+    datasets.ts      seeded synthetic datasets
+    models.ts        shared learners (logistic, CART trees, KNN)
+    algorithms/      58 tracers grouped by module
+    registry.ts      list of visualisers, runAlgo, benchAlgo, param sanitising
+  worker/            Web Worker + Promise client with timeouts
+  viz/               SVG renderers for each panel kind
+  player/            playback, code, variables and step-table panels
+  components/        data editor, point pad, parsers
+  content/topics.ts  the 85 topic summaries
+  pages/             Board, TopicPage, Lab
+tests/               engine, content and parser tests
+```
