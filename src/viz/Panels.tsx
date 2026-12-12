@@ -1,4 +1,4 @@
-import { memo, useState } from 'react'
+import { Component, memo, useState, type ReactNode } from 'react'
 import type { BarsPanel, DendroPanel, GridPanel, HeatPanel, Panel, TablePanel, TreePanel } from '../engine/types'
 import Plane from './Plane'
 import { divScale, seqScale, toneVar, valueScale } from './tone'
@@ -48,7 +48,12 @@ export function Heat({ p }: { p: HeatPanel }) {
   }
   const hi = new Set((p.highlight ?? []).map(([r, c]) => `${r},${c}`))
   const compact = p.cols.length > 16
+ const legend = p.legend && (
+    <div className="legend">{p.legend.map((l, i) => <span key={i}><svg width="12" height="12" aria-hidden="true"><rect width="12" height="12" rx="2" fill={toneVar(l.tone)} /></svg>{l.label}</span>)}</div>
+  )
   return (
+    <>
+    {legend}
     <div className="heat" style={{ gridTemplateColumns: `minmax(46px, max-content) repeat(${p.cols.length}, minmax(${compact ? 8 : 30}px, 1fr))` }} role="table" aria-label={p.title ?? 'heatmap'}>
       <span />
       {p.cols.map((c, j) => <span key={`h${j}`} className="hl" role="columnheader">{c}</span>)}
@@ -58,14 +63,15 @@ export function Heat({ p }: { p: HeatPanel }) {
           {p.values[i].map((v, j) => {
             const t = p.texts?.[i]?.[j]
             return (
-              <span key={j} role="cell" className={`hc${hi.has(`${i},${j}`) ? ' hi' : ''}`} style={{ background: color(v), minHeight: compact ? 22 : 28 }} title={v === null ? 'empty' : String(v)}>
-                {compact ? (t ?? '') : t ?? (v === null ? '' : fmt(v, p.fmt ?? 2))}
+              <span key={j} role="cell" className={`hc${hi.has(`${i},${j}`) ? ' hi' : ''}`} style={{ background: color(v), minHeight: compact ? 22 : 28 }} title={`${p.rows[i]}, ${p.cols[j] || `#${j}`}: ${t ?? (v === null ? 'empty' : fmt(v, p.fmt ?? 2))}`}>
+                {compact ? '' : t ?? (v === null ? '' : fmt(v, p.fmt ?? 2))}
               </span>
             )
           })}
         </div>
       ))}
     </div>
+    </>
   )
 }
 
@@ -191,6 +197,13 @@ export function Table({ p }: { p: TablePanel }) {
   )
 }
 
+/** One broken panel shows a message instead of taking the whole page down. */
+class PanelBoundary extends Component<{ children: ReactNode }, { err: string | null }> {
+  state = { err: null as string | null }
+  static getDerivedStateFromError(e: Error) { return { err: e.message } }
+  render() { return this.state.err ? <p className="empty-note">This picture could not be drawn ({this.state.err}). The step note and table are still correct.</p> : this.props.children }
+}
+
 function PanelViewInner({ p }: { p: Panel }) {
   const body = (() => {
     switch (p.kind) {
@@ -206,7 +219,7 @@ function PanelViewInner({ p }: { p: Panel }) {
   return (
     <figure className="panel" style={{ margin: 0 }}>
       {p.title && <figcaption className="panel-title">{p.title}</figcaption>}
-      {body}
+      <PanelBoundary>{body}</PanelBoundary>
     </figure>
   )
 }
