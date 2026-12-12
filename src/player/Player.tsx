@@ -1,14 +1,23 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Frame, Panel, Trace } from '../engine/types'
+import { useStore } from '../store'
 
 const reducedMotion = () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 
 export function usePlayer(count: number, resetKey?: unknown) {
   const [i, setI] = useState(0)
   const [playing, setPlaying] = useState(false)
-  const [speed, setSpeed] = useState(4) // frames per second
-  // a new trace restarts playback (autoplay unless the user prefers reduced motion)
-  useEffect(() => { setI(0); setPlaying(count > 1 && !reducedMotion()) }, [count, resetKey])
+  const speed = useStore(s => s.speed) // frames per second, remembered between visits
+  const setSpeed = useStore(s => s.setSpeed)
+  // If you were looking at the final result when settings changed, stay on the final result;
+  // otherwise restart (autoplay unless the user prefers reduced motion).
+  const snap = useRef({ i: 0, playing: false, count: 0 }) // state as of the previous render
+  useEffect(() => {
+    const s = snap.current
+    if (!s.playing && s.count > 1 && s.i >= s.count - 1) { setI(Math.max(0, count - 1)); setPlaying(false) }
+    else { setI(0); setPlaying(count > 1 && !reducedMotion()) }
+  }, [count, resetKey])
+  useEffect(() => { snap.current = { i, playing, count } })
   useEffect(() => {
     if (!playing) return
     if (i >= count - 1) { setPlaying(false); return }
@@ -76,12 +85,11 @@ function codeLine(src: string) {
 }
 
 export function CodePanel({ code, line, prevLine }: { code: string[]; line: number; prevLine?: number }) {
-  const ref = useRef<HTMLDivElement>(null)
-  useEffect(() => { ref.current?.querySelector('.cur')?.scrollIntoView({ block: 'nearest' }) }, [line])
+  // No scrollIntoView here: it scrolls the whole window on phones and makes playback jump.
   return (
     <div className="card">
       <div className="card-title"><b>Code</b><span>gold arrow = line running now</span></div>
-      <div className="code" ref={ref} role="list" aria-label="Algorithm code">
+      <div className="code" role="list" aria-label="Algorithm code">
         {code.map((l, k) => (
           <div key={k} role="listitem" className={`code-line${k + 1 === line ? ' cur' : ''}${k + 1 === prevLine && prevLine !== line ? ' prev' : ''}`} aria-current={k + 1 === line ? 'step' : undefined}>
             <span className="mk" aria-hidden="true">{k + 1 === line ? '➜' : k + 1 === prevLine && prevLine !== line ? '·' : ''}</span>
@@ -118,7 +126,13 @@ export function StepTable({ trace, i, onJump }: { trace: Trace; i: number; onJum
   if (!trace.columns || !rows.length) return null
   return (
     <div className="card">
-      <div className="card-title"><b>Step table</b><span>{visible.length} of {rows.length} rows so far; click a row to jump there</span></div>
+      <div className="card-title">
+        <b>Step table</b>
+        <span style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+          {visible.length} of {rows.length} rows so far; click a row to jump there
+          <button className="btn ghost" style={{ padding: '2px 8px', fontSize: 12.5 }} onClick={() => downloadCSV(trace)}>Download CSV</button>
+        </span>
+      </div>
       <div className="tbl-wrap" ref={ref}>
         <table className="tbl">
           <thead><tr>{trace.columns.map(c => <th key={c}>{c}</th>)}</tr></thead>
@@ -133,6 +147,15 @@ export function StepTable({ trace, i, onJump }: { trace: Trace; i: number; onJum
       </div>
     </div>
   )
+}
+
+function downloadCSV(trace: Trace) {
+  const esc = (v: unknown) => { const s = String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s }
+  const lines = [trace.columns ?? [], ...trace.frames.filter(f => f.row).map(f => f.row ?? [])].map(r => r.map(esc).join(','))
+  const url = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' }))
+  const a = Object.assign(document.createElement('a'), { href: url, download: `${trace.algoId}-steps.csv` })
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 /** Frames may omit panels to mean "keep showing the previous picture". */

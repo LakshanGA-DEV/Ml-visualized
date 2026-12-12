@@ -1,8 +1,14 @@
-// Promise wrapper around the engine worker with a hard timeout.
-// If a run hangs (bad params, huge input) the worker is killed and replaced.
+// Promise wrapper around an engine worker, with a hard timeout and "latest wins" scheduling.
+// - If a run hangs (huge input, extreme settings) the worker is killed and replaced.
+// - While a run is in flight, newer requests replace older queued ones, so dragging a
+//   slider never builds up a backlog of stale work.
+// - Benchmarks use their own worker so they never delay the visualiser.
 import type { AnyData, Params, Trace } from '../engine/types'
 
 type Pending = { resolve: (v: any) => void; reject: (e: Error) => void; onPoint?: (n: number, ms: number) => void; timer: number }
+type Queued = { payload: object; timeout: number; resolve: (v: any) => void; reject: (e: Error) => void }
+
+export class Superseded extends Error { constructor() { super('superseded') } }
 
 const RUN_TIMEOUT = 8000
 const BENCH_TIMEOUT = 15000
@@ -11,6 +17,8 @@ class EngineClient {
   private worker: Worker | null = null
   private pending = new Map<number, Pending>()
   private next = 1
+  private queued: Queued | null = null
+  private busy = false
 
   private get w(): Worker {
     if (!this.worker) {
@@ -46,18 +54,35 @@ class EngineClient {
     })
   }
 
+  /** Only the newest request waits; anything it replaces rejects with Superseded. */
+  private latest<T>(payload: object, timeout: number): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      if (this.queued) this.queued.reject(new Superseded())
+      this.queued = { payload, timeout, resolve, reject }
+      this.pump()
+    })
+  }
+
+  private pump() {
+    if (this.busy || !this.queued) return
+    const job = this.queued
+    this.queued = null
+    this.busy = true
+    this.send(job.payload, job.timeout)
+      .then(job.resolve, job.reject)
+      .finally(() => { this.busy = false; this.pump() })
+  }
+
   run(algoId: string, data: AnyData | undefined, params: Params, seed?: number): Promise<Trace> {
-    return this.send<Trace>({ type: 'run', algoId, data, params, seed }, RUN_TIMEOUT)
+    return this.latest<Trace>({ type: 'run', algoId, data, params, seed }, RUN_TIMEOUT)
   }
 
   bench(algoId: string, params: Params, onPoint: (n: number, ms: number) => void): Promise<boolean> {
     return this.send<boolean>({ type: 'bench', algoId, params }, BENCH_TIMEOUT, onPoint)
   }
-
-  /** Abandon everything in flight (used when the user changes inputs quickly). */
-  cancelAll() {
-    if (this.pending.size) this.reset(new Error('cancelled'))
-  }
 }
 
+/** Visualiser runs. */
 export const engine = new EngineClient()
+/** Complexity benchmarks (separate worker so they never block a run). */
+export const benchEngine = new EngineClient()

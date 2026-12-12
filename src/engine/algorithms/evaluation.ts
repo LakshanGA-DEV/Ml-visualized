@@ -1,6 +1,6 @@
 import { blobs, linearish, moons, twoClassOverlap } from '../datasets'
-import { argmax, dist2, extent, lstsq, mean, range, rng } from '../math'
-import { knnPredict, labels, logisticFit, logisticProba, toXY } from '../models'
+import { argmax, dist2, extent, lstsq, mean, r2score, range, rng } from '../math'
+import { binaryLabels, knnPredict, logisticFit, logisticProba, toXY } from '../models'
 import { classLegend, fmt, pts2scene } from '../scene'
 import type { Algo, Pt, XY } from '../types'
 
@@ -20,13 +20,13 @@ export const regmetrics: Algo = {
   ],
   run(pts: Pt[], _p, rec) {
     const [b, w] = lstsq(pts.map(q => [1, q.x]), pts.map(q => q.y)), e = extent(pts)
-    const pred = pts.map(q => w * q.x + b), err = pts.map((q, i) => q.y - pred[i]), my = mean(pts.map(q => q.y))
+    const pred = pts.map(q => w * q.x + b), err = pts.map((q, i) => q.y - pred[i])
     const rows: (string | number)[][] = []
     pts.forEach((q, i) => {
       rows.push([i, fmt(q.y, 2), fmt(pred[i], 2), fmt(err[i], 2), fmt(err[i] ** 2, 2)])
       if (i < 12) rec.f(() => ({ line: 1, note: `Point ${i}: actual ${fmt(q.y, 2)}, predicted ${fmt(pred[i], 2)}, error ${fmt(err[i], 2)}.`, vars: { i, y: fmt(q.y, 2), y_pred: fmt(pred[i], 2), e: fmt(err[i], 2) }, row: [i, fmt(q.y, 2), fmt(pred[i], 2), fmt(err[i], 2), fmt(err[i] ** 2, 2)], panels: [{ kind: 'plane', x: e.x, y: e.y, lines: [{ x1: e.x[0], y1: w * e.x[0] + b, x2: e.x[1], y2: w * e.x[1] + b, tone: 'accent', w: 2 }, { x1: q.x, y1: q.y, x2: q.x, y2: pred[i], tone: 'bad', w: 2 }], points: pts2scene(pts, (_, j) => ({ c: -1, tone: 'c0', ring: j === i ? 'accent' : undefined })) }] }))
     })
-    const mae = mean(err.map(Math.abs)), rmse = Math.sqrt(mean(err.map(v => v * v))), r2 = 1 - err.reduce((s, v) => s + v * v, 0) / pts.reduce((s, q) => s + (q.y - my) ** 2, 0)
+    const mae = mean(err.map(Math.abs)), rmse = Math.sqrt(mean(err.map(v => v * v))), r2 = r2score(pts.map(q => q.y), pred)
     rec.f(() => ({ line: 2, note: `MAE = ${fmt(mae)}: on average predictions are off by this much.`, vars: { MAE: fmt(mae) }, panels: [] }))
     rec.f(() => ({ line: 3, note: `RMSE = ${fmt(rmse)}. RMSE ≥ MAE always; a big gap means a few large errors.`, vars: { RMSE: fmt(rmse) }, panels: [] }))
     rec.f(() => ({ line: 4, note: `R² = ${fmt(r2)}: the line explains ${fmt(r2 * 100, 1)}% of the variance in y.`, vars: { R2: fmt(r2) }, panels: [{ kind: 'bars', title: 'Metrics', items: [{ label: 'MAE', value: mae, tone: 'c0' }, { label: 'RMSE', value: rmse, tone: 'c1' }, { label: 'R²', value: r2, tone: 'c2' }] }] }))
@@ -52,7 +52,7 @@ export const confusion: Algo = {
     'F1 = 2 * P * R / (P + R)',
   ],
   run(pts: Pt[], p, rec) {
-    const X = toXY(pts), y = labels(pts), e = extent(pts), thr = +p.thr
+    const X = toXY(pts), y = binaryLabels(pts).y, e = extent(pts), thr = +p.thr
     const w = logisticFit(X, y, { epochs: 300 }), pr = X.map(x => logisticProba(w, x))
     const yp = pr.map(v => (v >= thr ? 1 : 0))
     let TP = 0, FP = 0, FN = 0, TN = 0
@@ -94,7 +94,11 @@ export const roc: Algo = {
     'AUC = area under ROC (trapezoids)       # P(random pos ranked above random neg)',
   ],
   run(pts: Pt[], _p, rec) {
-    const X = toXY(pts), y = labels(pts)
+    const X = toXY(pts), { y, ok } = binaryLabels(pts)
+    if (!ok) {
+      rec.f(() => ({ line: 1, note: 'ROC needs both positive and negative examples. Add points of a second class.', panels: [{ kind: 'plane', ...extent(pts), points: pts2scene(pts) }] }))
+      return { headline: 'Need two classes for a ROC curve' }
+    }
     const w = logisticFit(X, y, { epochs: 300 }), s = X.map(x => logisticProba(w, x))
     const order = range(y.length).sort((a, b) => s[b] - s[a])
     const P = y.filter(v => v).length, N = y.length - P

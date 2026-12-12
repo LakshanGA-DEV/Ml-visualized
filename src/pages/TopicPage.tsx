@@ -1,15 +1,14 @@
-import katex from 'katex'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import DataEditor from '../components/DataEditor'
 import { MODULES, TOPICS, TOPIC_BY_CODE, type Topic } from '../content/topics'
-import { algosForTopic, defaultParams } from '../engine/registry'
+import { algosForTopic, defaultParams, sanitizeParams } from '../engine/registry'
 import type { Algo, AnyData, ParamSpec, Params, Trace, XY } from '../engine/types'
 import { CodePanel, PlayerBar, StepTable, VarsPanel, stickyPanels, usePlayer, usePlayerKeys } from '../player/Player'
 import { CHECKS, useStore } from '../store'
 import { PanelView } from '../viz/Panels'
 import Plane from '../viz/Plane'
-import { engine } from '../worker/client'
+import { benchEngine, engine, Superseded } from '../worker/client'
 
 type Tab = 'visualize' | 'summary' | 'complexity' | 'data'
 const TABS: { id: Tab; label: string }[] = [
@@ -41,6 +40,16 @@ function TopicInner({ topic }: { topic: Topic }) {
   // shared run state so the "Your problem" tab can feed the visualiser
   const run = useRun(algo)
 
+  // A shared link carries settings in ?p=…; apply them once, then tidy the URL.
+  const setParams = useStore(s => s.setParams)
+  useEffect(() => {
+    const raw = sp.get('p')
+    if (!raw) return
+    const decoded = decodeSettings(raw)
+    if (decoded) setParams(algo.id, sanitizeParams(algo, decoded))
+    const n = new URLSearchParams(sp); n.delete('p'); setSp(n, { replace: true })
+  }, [algo.id, sp.get('p')]) // eslint-disable-line react-hooks/exhaustive-deps
+
   return (
     <>
       <div className="topic-head">
@@ -55,23 +64,52 @@ function TopicInner({ topic }: { topic: Topic }) {
           {next && <Link className="btn ghost" to={`/t/${next.code}`} aria-label={`Next topic ${next.title}`}>{next.code}</Link>}
         </div>
       </div>
-      <div className="tabs" role="tablist">
-        {TABS.map(t => <button key={t.id} role="tab" className="tab" aria-selected={tab === t.id} onClick={() => set('tab', t.id)}>{t.label}</button>)}
-        {algos.length > 1 && (
-          <label style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--chalk-2)', paddingRight: 4 }}>
-            Visualiser
-            <select value={algo.id} onChange={e => set('algo', e.target.value)} style={{ background: 'var(--night)', border: '1px solid var(--line)', borderRadius: 4, padding: '5px 6px' }}>
-              {algos.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
-            </select>
-          </label>
-        )}
+      <div className="tabs" role="tablist" aria-label="Topic views" onKeyDown={e => {
+        if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return
+        const k = TABS.findIndex(t => t.id === tab), n = TABS[(k + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length]
+        set('tab', n.id)
+        requestAnimationFrame(() => document.getElementById(`tab-${n.id}`)?.focus())
+      }}>
+        {TABS.map(t => <button key={t.id} id={`tab-${t.id}`} role="tab" className="tab" aria-selected={tab === t.id} aria-controls="topic-panel" tabIndex={tab === t.id ? 0 : -1} onClick={() => set('tab', t.id)}>{t.label}</button>)}
       </div>
-      {tab === 'visualize' && <Visualize algo={algo} run={run} />}
-      {tab === 'summary' && <Summary topic={topic} />}
-      {tab === 'complexity' && <Complexity algo={algo} params={run.params} trace={run.trace} />}
-      {tab === 'data' && <DataEditor key={algo.id} algo={algo} current={run.data} onUse={d => { run.useCustom(d); set('tab', 'visualize') }} />}
+      {algos.length > 1 && (
+        <div className="algo-pick">
+          <label htmlFor="algo-pick">This topic has {algos.length} visualisers</label>
+          <select id="algo-pick" value={algo.id} onChange={e => set('algo', e.target.value)}>
+            {algos.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+          </select>
+        </div>
+      )}
+      <div id="topic-panel" role="tabpanel" aria-labelledby={`tab-${tab}`}>
+        {tab === 'visualize' && <Visualize algo={algo} run={run} />}
+        {tab === 'summary' && <Summary topic={topic} />}
+        {tab === 'complexity' && <Complexity algo={algo} params={run.params} trace={run.trace} />}
+        {tab === 'data' && <DataEditor key={algo.id} algo={algo} current={run.data} onUse={d => { run.useCustom(d); set('tab', 'visualize') }} />}
+      </div>
     </>
   )
+}
+
+// ---------------------------------------------------------------- sharing
+const encodeSettings = (p: Params) => btoa(unescape(encodeURIComponent(JSON.stringify(p)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+function decodeSettings(s: string): Params | null {
+  try {
+    const v = JSON.parse(decodeURIComponent(escape(atob(s.replace(/-/g, '+').replace(/_/g, '/')))))
+    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Params) : null
+  } catch { return null }
+}
+
+function ShareButton({ algo, params }: { algo: Algo; params: Params }) {
+  const [done, setDone] = useState<'idle' | 'copied' | 'failed'>('idle')
+  const copy = async () => {
+    const url = new URL(window.location.href)
+    const hash = new URLSearchParams(url.hash.split('?')[1] ?? '')
+    hash.set('algo', algo.id); hash.set('tab', 'visualize'); hash.set('p', encodeSettings(params))
+    url.hash = `${url.hash.split('?')[0]}?${hash.toString()}`
+    try { await navigator.clipboard.writeText(url.toString()); setDone('copied') } catch { setDone('failed') }
+    setTimeout(() => setDone('idle'), 2200)
+  }
+  return <button className="btn ghost" onClick={copy}>{done === 'copied' ? 'Link copied' : done === 'failed' ? 'Copy failed: use the address bar' : 'Copy link to these settings'}</button>
 }
 
 // ---------------------------------------------------------------- running
@@ -98,19 +136,20 @@ function useRun(algo: Algo) {
     const t = window.setTimeout(() => {
       engine.run(algo.id, data, params, seed)
         .then(tr => { if (id === latest.current) { setTrace(tr); setError(null) } })
-        .catch((e: Error) => { if (id === latest.current) setError(e.message) })
+        .catch((e: Error) => { if (!(e instanceof Superseded) && id === latest.current) setError(e.message) })
         .finally(() => { if (id === latest.current) setBusy(false) })
     }, 180)
     return () => window.clearTimeout(t)
   }, [algo.id, data, params, seed])
 
   return {
-    algo, params, data, trace, busy, error, seed, usingCustom, presetId: usingCustom ? 'custom' : preset?.id,
+    algo, params, data, trace, busy, error, seed, usingCustom, hasCustom: custom !== undefined, presetId: usingCustom ? 'custom' : preset?.id,
     setParam: (k: string, v: number | string) => setParamsStore(algo.id, { ...params, [k]: v }),
     resetParams: () => setParamsStore(algo.id, defaultParams(algo)),
     choosePreset: (id: string) => setPreset(algo.id, id),
     newSample: () => setSeed(s => s + 1),
     useCustom: (d: AnyData) => setCustom(algo.id, d),
+    clearCustom: () => setCustom(algo.id, undefined),
   }
 }
 type Run = ReturnType<typeof useRun>
@@ -159,13 +198,15 @@ function Visualize({ algo, run }: { algo: Algo; run: Run }) {
             <label htmlFor="preset">Data</label>
             <select id="preset" value={run.presetId} onChange={e => run.choosePreset(e.target.value)}>
               {algo.presets.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-              {run.usingCustom && <option value="custom">Your data</option>}
+              {run.hasCustom && <option value="custom">Your data</option>}
             </select>
           </div>
         )}
+        {run.usingCustom && <button className="btn ghost" onClick={run.clearCustom}>Forget my data</button>}
         {algo.data !== 'none' && !run.usingCustom && algo.data !== 'grid' && algo.data !== 'transactions' && <button className="btn" onClick={run.newSample}>New sample</button>}
         {algo.params.map(s => <Field key={s.key} s={s} value={run.params[s.key]} onChange={v => run.setParam(s.key, v)} />)}
         {algo.params.length > 0 && <button className="btn ghost" onClick={run.resetParams}>Reset settings</button>}
+        {algo.params.length > 0 && <ShareButton algo={algo} params={run.params} />}
         <span className={`status${run.error ? ' err' : ''}`} role="status">
           {run.error ? run.error : run.busy ? 'Running…' : trace ? `${trace.frames.length} steps computed in ${trace.ms.toFixed(1)} ms${trace.truncated ? ' (long run: middle steps condensed)' : ''}` : ''}
         </span>
@@ -197,9 +238,9 @@ function Visualize({ algo, run }: { algo: Algo; run: Run }) {
 }
 
 // ---------------------------------------------------------------- summary
+const LazyTeX = lazy(() => import('../components/TeX'))
 function TeX({ src }: { src: string }) {
-  const html = useMemo(() => katex.renderToString(src, { displayMode: true, throwOnError: false }), [src])
-  return <div className="math" dangerouslySetInnerHTML={{ __html: html }} />
+  return <Suspense fallback={<pre className="math mono" style={{ margin: 0 }}>{src}</pre>}><LazyTeX src={src} /></Suspense>
 }
 
 function Summary({ topic }: { topic: Topic }) {
@@ -238,7 +279,7 @@ function Complexity({ algo, params, trace }: { algo: Algo; params: Params; trace
   const measure = () => {
     setPts([]); setState('running')
     const acc: XY[] = []
-    engine.bench(algo.id, params, (n, ms) => { acc.push([n, ms]); setPts(acc.slice()) })
+    benchEngine.bench(algo.id, params, (n, ms) => { acc.push([n, ms]); setPts(acc.slice()) })
       .then(() => setState('done'))
       .catch((e: Error) => { setState('error'); setMsg(e.message) })
   }

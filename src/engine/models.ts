@@ -126,5 +126,12 @@ export function predictTree(node: TreeNode, x: number[]): number {
 }
 
 export const toXY = (pts: Pt[]) => pts.map(p => [p.x, p.y])
+/** Binary targets from any labels: the largest class becomes 1, everything else 0. */
+export function binaryLabels(pts: Pt[]): { y: number[]; ok: boolean } {
+  const raw = pts.map(p => p.label ?? 0)
+  const classes = Array.from(new Set(raw)).sort((a, b) => a - b)
+  const top = classes[classes.length - 1]
+  return { y: raw.map(v => (classes.length > 1 && v === top ? 1 : 0)), ok: classes.length > 1 }
+}
 export const labels = (pts: Pt[]) => pts.map(p => p.label ?? 0)
 export const nClassesOf = (pts: Pt[]) => Math.max(1, ...pts.map(p => (p.label ?? 0) + 1))

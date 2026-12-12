@@ -50,6 +50,14 @@ export const r = (v: number, d = 3) => { const f = 10 ** d; return Math.round(v 
 export const argmax = (a: number[]) => a.reduce((bi, v, i) => (v > a[bi] ? i : bi), 0)
 export const range = (n: number) => Array.from({ length: n }, (_, i) => i)
 
+/** R² with sklearn's convention for a constant target: 1 if perfect, else 0 (never NaN). */
+export function r2score(y: number[], pred: number[]) {
+  const m = mean(y)
+  const sse = y.reduce((s, v, i) => s + (v - pred[i]) ** 2, 0), sst = y.reduce((s, v) => s + (v - m) ** 2, 0)
+  if (sst < 1e-12) return sse < 1e-12 ? 1 : 0
+  return 1 - sse / sst
+}
+
 /** Solve A x = b by Gauss-Jordan with partial pivoting (small systems only). */
 export function solve(A: number[][], b: number[]): number[] {
   const n = b.length

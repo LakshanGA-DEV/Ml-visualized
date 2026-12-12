@@ -1,6 +1,6 @@
 import { blobs, moons, rings, twoClassOverlap, xor } from '../datasets'
 import { argmax, dist2, extent, mean, r, range, regionGrid, rng, sigmoid, variance } from '../math'
-import { buildTree, labels, logisticFit, logisticProba, nClassesOf, predictTree, toXY, type TreeNode } from '../models'
+import { binaryLabels, buildTree, labels, logisticFit, logisticProba, nClassesOf, predictTree, toXY, type TreeNode } from '../models'
 import { boundary, classLegend, fmt, pts2scene } from '../scene'
 import type { Algo, PlanePanel, PPath, Pt, XY } from '../types'
 import { toVisualTree } from './regression'
@@ -31,7 +31,7 @@ export const logreg: Algo = {
     'predict: 1 if p >= 0.5 else 0          # boundary is the line p = 0.5',
   ],
   run(pts: Pt[], p, rec) {
-    const e = extent(pts), X = toXY(pts), y = labels(pts).map(v => (v > 0 ? 1 : 0)), n = X.length
+    const e = extent(pts), X = toXY(pts), y = binaryLabels(pts).y, n = X.length
     let w = [0, 0, 0]
     const l2 = 1 / (+p.C * n)
     const loss = () => -mean(X.map((x, i) => { const q = Math.min(1 - 1e-9, Math.max(1e-9, logisticProba(w, x))); return y[i] * Math.log(q) + (1 - y[i]) * Math.log(1 - q) }))
@@ -346,7 +346,7 @@ export const svm: Algo = {
     'f(x) = Σ alpha_i y_i K(x_i, x) + b        # support vectors: alpha_i > 0',
   ],
   run(pts: Pt[], p, rec) {
-    const e = extent(pts), X = toXY(pts), y = labels(pts).map(v => (v > 0 ? 1 : -1)), n = X.length, C = +p.C, gm = +p.gamma
+    const e = extent(pts), X = toXY(pts), y = binaryLabels(pts).y.map(v => (v ? 1 : -1)), n = X.length, C = +p.C, gm = +p.gamma
     const K = (a: number[], b: number[]) => (p.kernel === 'rbf' ? Math.exp(-gm * ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2)) : p.kernel === 'poly' ? (a[0] * b[0] + a[1] * b[1] + 1) ** 2 : a[0] * b[0] + a[1] * b[1])
     const Km = X.map(a => X.map(b => K(a, b)))
     const al = new Array(n).fill(0)
@@ -410,7 +410,7 @@ export const kernelLift: Algo = {
     '# kernels compute phi(a) · phi(b) without building phi',
   ],
   run(pts: Pt[], p, rec) {
-    const e = extent(pts), y = labels(pts).map(v => (v > 0 ? 1 : 0))
+    const e = extent(pts), y = binaryLabels(pts).y
     const z = (a: number, b: number) => (p.map === 'radius' ? a * a + b * b : a * b)
     const lin = logisticFit(toXY(pts), y, { epochs: 300, lr: 0.5 })
     const accLin = mean(pts.map((pt, i) => ((logisticProba(lin, [pt.x, pt.y]) >= 0.5 ? 1 : 0) === y[i] ? 1 : 0)))
