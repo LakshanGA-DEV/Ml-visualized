@@ -1,0 +1,72 @@
+# Architecture and workflow
+
+## 1. Design goals
+
+1. **Never freeze.** Every computation happens in a Web Worker. The UI only receives finished traces and replays them.
+2. **One engine, many topics.** An algorithm is a pure function that records frames. Renderers are generic.
+3. **Your data is first-class.** The same path runs presets and user input, so "solve my problem" is not a separate feature.
+4. **Honest numbers.** Benchmarks time the real code on the user's device. Tests check maths against closed forms.
+
+## 2. Data flow for one run
+
+```
+user changes a slider
+  → useRun() debounces 180 ms and builds { algoId, data, params, seed }
+  → engine.run() posts it to the worker and starts an 8 s watchdog
+  → worker: registry.runAlgo()
+       sanitizeParams()       clamp numbers, reject unknown options
+       algo.run(data, p, rec) records Frames through rec.f(() => frame)
+  → Trace { code, frames, columns, headline, metrics, ms, truncated }
+  → main thread keeps only the latest request's answer (stale ones are dropped)
+  → usePlayer() replays frames; stickyPanels() reuses the last picture for frames without panels
+```
+
+If the watchdog fires, the worker is terminated and recreated, and the UI tells you how to make the run smaller. A run can never lock the tab.
+
+## 3. Contracts (src/engine/types.ts)
+
+| Type | Purpose |
+|---|---|
+| `Algo` | id, name, topic codes, data kind, params, presets, pseudo-code lines, `run`, `complexity` |
+| `Frame` | `line` (1-based code line), `note`, `vars`, optional table `row`, `panels` |
+| `Panel` | `plane`, `tree`, `heat`, `grid`, `bars`, `dendro`, `table` |
+| `Rec` | lazy frame recorder with a cap of 900 frames; `on = false` for benchmarks |
+| `Complexity` | Big-O strings, a growth model `n → cost`, benchmark sizes and a data generator |
+
+Frames are built lazily (`rec.f(() => ({ ... }))`), so benchmarks run the identical code path without paying for drawing data.
+
+## 4. Rendering
+
+- `Plane`: scatter, lines, paths, filled bands, rectangles, ellipses, arrows and decision regions, with nearest-point tooltips. Classes get both a colour and a shape (circle, square, triangle, diamond, cross), so identity never relies on colour alone.
+- `Bars`: horizontal bars with a zero baseline (handles negative coefficients).
+- `Heat`: sequential, diverging or class colouring, with optional per-cell text.
+- `Tree` / `Dendro`: tidy tree layout and dendrogram with cut line.
+- `Grid`: value-shaded grid world with policy arrows; a ♞ marks the agent.
+- `Table`: highlighted rows and cells.
+
+SVGs measure their container (`useWidth`) and draw at true pixel width, so text stays readable on phones.
+
+The categorical palette was checked with a colour-vision-deficiency validator against the `#141a2e` surface. The first three slots pass all-pairs; slots 4 and 5 always carry a distinct shape.
+
+## 5. Adding a visualiser
+
+1. Write an `Algo` in the right `src/engine/algorithms/*.ts` file. Export it; the registry picks up every exported `Algo`.
+2. List the topic codes it teaches in `topics`; the first code is where the Problem Lab links.
+3. Record frames with `rec.f(() => ({ line, note, vars, row, panels }))`. Keep `row.length === columns.length`.
+4. Add presets (seeded generators) and a `complexity` block. Use `sizes: []` when a benchmark would be meaningless.
+5. `npm test`: the smoke test runs every preset, checks line numbers, row widths and that no number is NaN or infinite.
+
+## 6. Delivery workflow
+
+```
+feature branch → PR → GitHub Actions (npm ci, npm test, npm run build)
+             → merge to main → same checks → upload dist → deploy to GitHub Pages
+```
+
+`vite.config.ts` uses `base: './'` and the router uses hash URLs, so the built site works under any Pages path.
+
+## 7. Known limits
+
+- Visualisers favour small, readable inputs: up to 400 points, 600 values, 60 table rows.
+- Some advanced topics use simplified from-scratch versions (see README). The summaries give the real library syntax.
+- Progress lives in `localStorage`, so it is per browser and per device.
