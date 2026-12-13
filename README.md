@@ -1,5 +1,7 @@
 # ML Visualized
 
+[![MIT License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 Step through 85 machine-learning topics the way Python Tutor steps through code. Every topic opens a page where you can:
 
 - **Visualize**: the algorithm's code runs line by line. A gold arrow shows the current line, the variables panel shows what changed, the canvas redraws, and a step table records the intermediate values.
@@ -109,3 +111,7 @@ src/
   pages/             Board, TopicPage, Lab
 tests/               engine, content and parser tests
 ```
+
+## License
+
+Original project code is available under the [MIT License](LICENSE). Third-party dependencies retain their own licenses.
