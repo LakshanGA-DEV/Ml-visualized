@@ -7,7 +7,7 @@ import { useWidth } from './useWidth'
 const fmt = (v: number, d = 3) => String(Math.round(v * 10 ** d) / 10 ** d)
 
 // ---------------- bars (horizontal, zero baseline) ----------------
-export function Bars({ p }: { p: BarsPanel }) {
+function Bars({ p }: { p: BarsPanel }) {
   const [hover, setHover] = useState(-1)
   const [ref, cw] = useWidth<HTMLDivElement>(560)
   const vals = p.items.map(i => i.value)
@@ -37,7 +37,7 @@ export function Bars({ p }: { p: BarsPanel }) {
 }
 
 // ---------------- heatmap ----------------
-export function Heat({ p }: { p: HeatPanel }) {
+function Heat({ p }: { p: HeatPanel }) {
   const flat = p.values.flat().filter((v): v is number => v !== null && Number.isFinite(v))
   const d: [number, number] = p.domain ?? [Math.min(...flat, 0), Math.max(...flat, 1)]
   const color = (v: number | null) => {
@@ -48,7 +48,7 @@ export function Heat({ p }: { p: HeatPanel }) {
   }
   const hi = new Set((p.highlight ?? []).map(([r, c]) => `${r},${c}`))
   const compact = p.cols.length > 16
- const legend = p.legend && (
+  const legend = p.legend && (
     <div className="legend">{p.legend.map((l, i) => <span key={i}><svg width="12" height="12" aria-hidden="true"><rect width="12" height="12" rx="2" fill={toneVar(l.tone)} /></svg>{l.label}</span>)}</div>
   )
   return (
@@ -76,7 +76,7 @@ export function Heat({ p }: { p: HeatPanel }) {
 }
 
 // ---------------- tree ----------------
-export function Tree({ p }: { p: TreePanel }) {
+function Tree({ p }: { p: TreePanel }) {
   const kids: Record<string, string[]> = {}
   p.nodes.forEach(n => { if (n.parent) (kids[n.parent] ??= []).push(n.id) })
   const root = p.nodes.find(n => !n.parent)
@@ -123,7 +123,7 @@ export function Tree({ p }: { p: TreePanel }) {
 }
 
 // ---------------- dendrogram ----------------
-export function Dendro({ p }: { p: DendroPanel }) {
+function Dendro({ p }: { p: DendroPanel }) {
   const n = p.leaves.length
   const merged = new Set<number>()
   p.merges.forEach(m => { merged.add(m.a); merged.add(m.b) })
@@ -179,7 +179,7 @@ export function Grid({ p, onCell }: { p: GridPanel; onCell?: (r: number, c: numb
 }
 
 // ---------------- table ----------------
-export function Table({ p }: { p: TablePanel }) {
+function Table({ p }: { p: TablePanel }) {
   const hiR = new Set(p.hiRows ?? []), hiC = new Set((p.hiCells ?? []).map(([a, b]) => `${a},${b}`))
   return (
     <div className="tbl-wrap">

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { detectTask, toCSV } from '../components/parse'
 import PointPad from '../components/PointPad'
@@ -38,6 +38,7 @@ export default function Lab() {
   const [mode, setMode] = useState<'paste' | 'draw'>('paste')
   const setCustom = useStore(s => s.setCustom)
   const nav = useNavigate()
+  useEffect(() => { document.title = 'Problem Lab | ML Visualized' }, [])
   const det = useMemo(() => (mode === 'paste' ? detectTask(text) : draw.length >= 4 ? { kind: draw.some(p => (p.label ?? 0) > 0) ? 'labeled' as const : 'points' as const, data: draw } : { error: 'Click at least 4 points.' }), [text, draw, mode])
 
   const open = (id: string) => {

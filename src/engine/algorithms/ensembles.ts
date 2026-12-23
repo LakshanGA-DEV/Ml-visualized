@@ -1,6 +1,6 @@
 import { moons, twoClassOverlap } from '../datasets'
 import { argmax, extent, mean, range, regionGrid, rng, solve, std } from '../math'
-import { buildTree, labels, predictTree, toXY } from '../models'
+import { binaryLabels, buildTree, labels, nClassesOf, predictTree, toXY } from '../models'
 import { classLegend, fmt } from '../scene'
 import type { Algo, Pt, XY } from '../types'
 
@@ -22,7 +22,7 @@ export const adaboost: Algo = {
     'predict = sign(sum(alpha_m * stump_m(x)))',
   ],
   run(pts: Pt[], p, rec) {
-    const e = extent(pts), X = toXY(pts), y = labels(pts), ys = y.map(v => (v ? 1 : -1)), n = X.length
+    const e = extent(pts), X = toXY(pts), { y, note: classNote } = binaryLabels(pts), ys = y.map(v => (v ? 1 : -1)), n = X.length
     let w = new Array(n).fill(1 / n)
     const stumps: { t: ReturnType<typeof buildTree>; a: number }[] = []
     const F = (x: number[]) => stumps.reduce((s, st) => s + st.a * (predictTree(st.t, x) ? 1 : -1), 0)
@@ -37,12 +37,12 @@ export const adaboost: Algo = {
       const z = w.reduce((s, v) => s + v, 0)
       w = w.map(v => v / z)
       const acc = mean(X.map((x, i) => ((F(x) >= 0 ? 1 : 0) === y[i] ? 1 : 0))), mm = m, wn = w.slice()
-      const thr = t.thr ?? 0, feat = t.feat ?? 0
+      const thr = t.thr ?? 0, feat = t.feat ?? 0, rule = t.left ? `${feat === 0 ? 'x' : 'y'} ≤ ${fmt(thr, 2)}` : 'no split'
       rec.f(() => ({
-        line: mm === 0 ? 3 : 6, note: `Round ${mm + 1}: stump on ${feat === 0 ? 'x' : 'y'} ≤ ${fmt(thr, 2)}, weighted error ${fmt(err)}, alpha ${fmt(a)}. Misclassified points grow for the next round.`,
-        vars: { m: mm + 1, err: fmt(err), alpha: fmt(a), 'ensemble acc': `${fmt(acc * 100, 1)}%` }, row: [mm + 1, `${feat === 0 ? 'x' : 'y'} ≤ ${fmt(thr, 2)}`, fmt(err), fmt(a), `${fmt(acc * 100, 1)}%`],
+        line: mm === 0 ? 3 : 6, note: `Round ${mm + 1}: ${t.left ? `stump on ${rule}` : 'no split helps any more'}, weighted error ${fmt(err)}, alpha ${fmt(a)}. Misclassified points grow for the next round.${mm === 0 ? classNote : ''}`,
+        vars: { m: mm + 1, err: fmt(err), alpha: fmt(a), 'ensemble acc': `${fmt(acc * 100, 1)}%` }, row: [mm + 1, rule, fmt(err), fmt(a), `${fmt(acc * 100, 1)}%`],
         panels: [
-          { kind: 'plane', title: 'This stump (point size = weight it saw)', x: e.x, y: e.y, lines: [feat === 0 ? { x1: thr, y1: e.y[0], x2: thr, y2: e.y[1], tone: 'accent', w: 2.5 } : { x1: e.x[0], y1: thr, x2: e.x[1], y2: thr, tone: 'accent', w: 2.5 }], points: pts.map((q, i) => ({ x: q.x, y: q.y, c: y[i], r: 2.5 + Math.sqrt(ww[i] * n) * 3, ring: pred[i] !== ys[i] ? 'bad' : undefined })) },
+          { kind: 'plane', title: 'This stump (point size = weight it saw)', x: e.x, y: e.y, lines: !t.left ? [] : [feat === 0 ? { x1: thr, y1: e.y[0], x2: thr, y2: e.y[1], tone: 'accent', w: 2.5 } : { x1: e.x[0], y1: thr, x2: e.x[1], y2: thr, tone: 'accent', w: 2.5 }], points: pts.map((q, i) => ({ x: q.x, y: q.y, c: y[i], r: 2.5 + Math.sqrt(ww[i] * n) * 3, ring: pred[i] !== ys[i] ? 'bad' : undefined })) },
           { kind: 'plane', title: 'Weighted vote so far', x: e.x, y: e.y, legend: classLegend(2), region: { ...regionGrid(e.x, e.y, (a1, b1) => (F([a1, b1]) >= 0 ? 1 : 0), 30, 22), o: 0.18 }, points: pts.map((q, i) => ({ x: q.x, y: q.y, c: y[i], r: 2.5 + Math.sqrt(wn[i] * n) * 3 })) },
         ],
       }))
@@ -71,12 +71,11 @@ export const gridsearch: Algo = {
     'best = argmax(score)                    # then refit on all training data',
   ],
   run(pts: Pt[], p, rec) {
-    const X = toXY(pts), y = labels(pts), n = X.length, k = +p.cv, g = rng(7)
+    const X = toXY(pts), y = labels(pts), nc = nClassesOf(pts), n = X.length, k = Math.min(+p.cv, n), g = rng(7)
     const depths = [1, 2, 3, 4, 5, 6], leaves = [1, 2, 4, 8, 16]
-    const fid = g.shuffle(range(n)).map((_, i) => i % k)
     const order = g.shuffle(range(n))
-    const fold = new Array(n).fill(0); order.forEach((i, j) => (fold[i] = fid[j]))
-    const cvs = (d: number, l: number) => mean(range(k).map(f => { const tr = range(n).filter(i => fold[i] !== f), va = range(n).filter(i => fold[i] === f); const t = buildTree(tr.map(i => X[i]), tr.map(i => y[i]), { maxDepth: d, minLeaf: l, criterion: 'gini', nClasses: 2 }); return mean(va.map(i => (predictTree(t, X[i]) === y[i] ? 1 : 0))) }))
+    const fold = new Array(n).fill(0); order.forEach((i, j) => (fold[i] = j % k))
+    const cvs = (d: number, l: number) => mean(range(k).map(f => { const tr = range(n).filter(i => fold[i] !== f), va = range(n).filter(i => fold[i] === f); const t = buildTree(tr.map(i => X[i]), tr.map(i => y[i]), { maxDepth: d, minLeaf: l, criterion: 'gini', nClasses: nc }); return mean(va.map(i => (predictTree(t, X[i]) === y[i] ? 1 : 0))) }))
     const M: (number | null)[][] = leaves.map(() => depths.map(() => null))
     let combos = depths.flatMap((_d, di) => leaves.map((_l, li) => [di, li]))
     if (p.mode === 'random') combos = g.shuffle(combos).slice(0, 12)
@@ -86,7 +85,7 @@ export const gridsearch: Algo = {
       M[li][di] = s
       if (s > best.s) best = { s, d: depths[di], l: leaves[li] }
       const snap = M.map(row => row.slice()), bb = { ...best }
-      rec.f(() => ({ line: 3, note: `max_depth=${depths[di]}, min_samples_leaf=${leaves[li]} → CV accuracy ${fmt(s, 3)}. Best so far: depth ${bb.d}, leaf ${bb.l}.`, vars: { max_depth: depths[di], min_samples_leaf: leaves[li], score: fmt(s, 3), best: fmt(bb.s, 3) }, row: [depths[di], leaves[li], fmt(s, 3)], panels: [{ kind: 'heat', title: 'CV accuracy (rows: min_samples_leaf, cols: max_depth)', rows: leaves.map(String), cols: depths.map(String), values: snap, scale: 'seq', domain: [0.5, 1], fmt: 2, highlight: [[li, di]] }] }))
+      rec.f(() => ({ line: 3, note: `max_depth=${depths[di]}, min_samples_leaf=${leaves[li]} → CV accuracy ${fmt(s, 3)}. Best so far: depth ${bb.d}, leaf ${bb.l}.`, vars: { max_depth: depths[di], min_samples_leaf: leaves[li], score: fmt(s, 3), best: fmt(bb.s, 3) }, row: [depths[di], leaves[li], fmt(s, 3)], panels: [{ kind: 'heat', title: 'CV accuracy (rows: min_samples_leaf, cols: max_depth)', rows: leaves.map(String), cols: depths.map(String), values: snap, scale: 'seq', domain: [1 / Math.max(2, nc), 1], fmt: 2, highlight: [[li, di]] }] }))
     })
     rec.f(() => ({ line: 4, note: `Best: max_depth=${best.d}, min_samples_leaf=${best.l} (${fmt(best.s, 3)}). ${p.mode === 'random' ? `Random search tried ${combos.length} of 30 combinations.` : 'Grid search tried all 30 combinations.'}`, panels: [] }))
     return { headline: `Best max_depth=${best.d}, min_samples_leaf=${best.l}: CV ${fmt(best.s, 3)}`, metrics: { evaluated: combos.length, best: fmt(best.s, 3) }, columns: ['max_depth', 'min_samples_leaf', 'CV accuracy'] }

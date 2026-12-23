@@ -10,7 +10,7 @@ export const toneVar = (t: Tone | undefined, fallback: Tone = 'ink') => MAP[t ??
 export const classColor = (c: number | undefined) => toneVar(classTone(c ?? -1))
 
 // Raw hex versions for interpolated scales (CSS variables cannot be interpolated).
-export const HEX = { c0: '#4d9bf0', c1: '#ee7330', c2: '#13b394', mid: '#394265', low: '#1c2546', bad: '#ef6461', good: '#3ecf8e' }
+const HEX = { c0: '#4d9bf0', c1: '#ee7330', c2: '#13b394', mid: '#394265', low: '#1c2546', bad: '#ef6461', good: '#3ecf8e' }
 
 export const seqScale = (d: [number, number]) => scaleLinear<string>().domain(d).range([HEX.low, HEX.c0]).clamp(true)
 export const divScale = (d: [number, number]) => {

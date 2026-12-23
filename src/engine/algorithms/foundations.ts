@@ -1,6 +1,6 @@
 import { blobs, missingTable, moons, series, twoClassOverlap, values1d } from '../datasets'
-import { argmax, dist2, extent, lstsq, mean, median, quantile, r, range, rng, std } from '../math'
-import { labels, logisticFit, logisticProba } from '../models'
+import { argmax, dist2, extent, lstsq, mean, median, quantile, r, range, rng, sampleStd, std } from '../math'
+import { labels, logisticClassifier, logisticFit, logisticProba, nClassesOf } from '../models'
 import { classLegend, fmt, pts2scene } from '../scene'
 import type { Algo, PlanePanel, Pt, TableData, XY } from '../types'
 
@@ -173,13 +173,13 @@ export const kfold: Algo = {
     'print(mean(scores), std(scores))',
   ],
   run(pts: Pt[], p, rec) {
-    const n = pts.length, k = +p.k, y = labels(pts), g = rng(42)
+    const n = pts.length, k = Math.min(+p.k, n - 1), y = labels(pts), nc = nClassesOf(pts), g = rng(42)
     let folds: { tr: number[]; va: number[] }[] = []
     if (p.scheme === 'time') {
       const size = Math.floor(n / (k + 1))
       folds = range(k).map(f => ({ tr: range(size * (f + 1)), va: range(size).map(i => size * (f + 1) + i) }))
     } else {
-      const order = p.scheme === 'strat' ? [...g.shuffle(range(n).filter(i => y[i] === 0)), ...g.shuffle(range(n).filter(i => y[i] === 1))] : g.shuffle(range(n))
+      const order = p.scheme === 'strat' ? range(nc).flatMap(c => g.shuffle(range(n).filter(i => y[i] === c))) : g.shuffle(range(n))
       const fid = new Array(n).fill(0)
       order.forEach((i, j) => (fid[i] = j % k))
       folds = range(k).map(f => ({ va: range(n).filter(i => fid[i] === f), tr: range(n).filter(i => fid[i] !== f) }))
@@ -187,14 +187,15 @@ export const kfold: Algo = {
     const scores: number[] = []
     const grid = (upto: number) => ({ kind: 'heat' as const, title: 'Rows = folds, columns = samples (in time order)', legend: [{ tone: 'c0' as const, label: 'train' }, { tone: 'c1' as const, label: 'validation' }], rows: folds.map((_, f) => `fold ${f + 1}`), cols: range(n).map(i => (i % 5 === 0 ? String(i) : '')), scale: 'class' as const, values: folds.map((fd, f) => range(n).map(i => (f > upto ? null : fd.va.includes(i) ? 1 : fd.tr.includes(i) ? 0 : null))), texts: folds.map((_, f) => range(n).map(i => (f <= upto ? String(y[i]) : null))) })
     folds.forEach((fd, f) => {
-      const w = logisticFit(fd.tr.map(i => [pts[i].x, pts[i].y]), fd.tr.map(i => y[i]), { epochs: 200 })
-      const sc = mean(fd.va.map(i => ((logisticProba(w, [pts[i].x, pts[i].y]) >= 0.5 ? 1 : 0) === y[i] ? 1 : 0)))
+      const predict = logisticClassifier(fd.tr.map(i => [pts[i].x, pts[i].y]), fd.tr.map(i => y[i]), nc, { epochs: 200 })
+      const sc = mean(fd.va.map(i => (predict([pts[i].x, pts[i].y]) === y[i] ? 1 : 0)))
       scores.push(sc)
-      const pos = fd.va.length ? mean(fd.va.map(i => y[i])) : 0
-      rec.f(() => ({ line: 4, note: `Fold ${f + 1}: train on ${fd.tr.length} rows (blue), validate on ${fd.va.length} (orange). Accuracy ${fmt(sc * 100, 1)}%, positives in validation ${fmt(pos * 100, 0)}%.`, vars: { fold: f + 1, train: fd.tr.length, val: fd.va.length, score: fmt(sc, 3) }, row: [f + 1, fd.tr.length, fd.va.length, `${fmt(pos * 100, 0)}%`, fmt(sc, 3)], panels: [grid(f)] }))
+      const share = range(nc).map(c => fmt(100 * mean(fd.va.map(i => (y[i] === c ? 1 : 0))), 0))
+      const mix = nc <= 2 ? `${share[1] ?? 0}%` : `${share.join(' / ')}%`
+      rec.f(() => ({ line: 4, note: `Fold ${f + 1}: train on ${fd.tr.length} rows (blue), validate on ${fd.va.length} (orange). Accuracy ${fmt(sc * 100, 1)}%, ${nc <= 2 ? 'positives in validation' : 'class mix in validation'} ${mix}.`, vars: { fold: f + 1, train: fd.tr.length, val: fd.va.length, score: fmt(sc, 3) }, row: [f + 1, fd.tr.length, fd.va.length, mix, fmt(sc, 3)], panels: [grid(f)] }))
     })
     rec.f(() => ({ line: 5, note: `CV accuracy ${fmt(mean(scores), 3)} ± ${fmt(std(scores), 3)}. ${p.scheme === 'time' ? 'Time order is respected: you never train on the future.' : p.scheme === 'strat' ? 'Each fold keeps the class balance.' : 'Plain KFold can give folds with very different class balance.'}`, panels: [grid(k), { kind: 'bars', title: 'Score per fold', domain: [0, 1], items: scores.map((s, f) => ({ label: `fold ${f + 1}`, value: s, tone: 'c0' })) }] }))
-    return { headline: `${p.scheme} CV: ${fmt(mean(scores), 3)} ± ${fmt(std(scores), 3)}`, metrics: { mean: fmt(mean(scores), 3), std: fmt(std(scores), 3) }, columns: ['fold', 'train rows', 'val rows', 'val positives', 'accuracy'] }
+    return { headline: `${p.scheme} CV: ${fmt(mean(scores), 3)} ± ${fmt(std(scores), 3)}`, metrics: { mean: fmt(mean(scores), 3), std: fmt(std(scores), 3) }, columns: ['fold', 'train rows', 'val rows', nc <= 2 ? 'val positives' : 'val class mix', 'accuracy'] }
   },
   complexity: { time: 'O(k · cost(fit))', space: 'O(n)', note: 'You pay for k separate trainings.', model: n => n, sizes: [1000, 2000, 4000], gen: (n, s) => twoClassOverlap(n, s) },
 }
@@ -218,7 +219,7 @@ export const eda: Algo = {
     const cols = t.columns
     const colVals = (j: number) => t.rows.map(row => row[j]).filter((v): v is number => v !== null)
     rec.f(() => ({ line: 1, note: `Loaded ${t.rows.length} rows × ${cols.length} columns. Empty cells are missing values.`, panels: [{ kind: 'table', title: 'df.head()', columns: cols, rows: t.rows.slice(0, 10).map(row => row.map(v => (v === null ? 'NaN' : v))) }] }))
-    const desc = cols.map((c, j) => { const v = colVals(j); return [c, v.length, fmt(mean(v), 2), fmt(std(v), 2), fmt(Math.min(...v), 2), fmt(quantile(v, 0.25), 2), fmt(median(v), 2), fmt(quantile(v, 0.75), 2), fmt(Math.max(...v), 2)] })
+    const desc = cols.map((c, j) => { const v = colVals(j); return [c, v.length, fmt(mean(v), 2), fmt(sampleStd(v), 2), fmt(Math.min(...v), 2), fmt(quantile(v, 0.25), 2), fmt(median(v), 2), fmt(quantile(v, 0.75), 2), fmt(Math.max(...v), 2)] })
     rec.f(() => ({ line: 3, note: 'describe() summarises each column. Compare mean with median to spot skew.', panels: [{ kind: 'table', title: 'df.describe()', columns: ['column', 'count', 'mean', 'std', 'min', '25%', '50%', '75%', 'max'], rows: desc }] }))
     const miss = cols.map((_, j) => t.rows.filter(row => row[j] === null).length / t.rows.length)
     rec.f(() => ({ line: 4, note: `Missing share per column: ${cols.map((c, j) => `${c} ${fmt(miss[j] * 100, 0)}%`).join(', ')}.`, panels: [{ kind: 'bars', title: 'df.isna().mean()', domain: [0, 1], items: cols.map((c, j) => ({ label: c, value: miss[j], tone: miss[j] > 0 ? 'bad' : 'c0' })) }] }))
@@ -259,10 +260,18 @@ export const impute: Algo = {
       if (p.strategy === 'knn') {
         holes.forEach(([i]) => {
           const others = t.rows.map((row, k2) => ({ k2, row })).filter(o => o.k2 !== i && o.row[j] !== null)
-          const d = others.map(o => ({ o, d: t.columns.reduce((s, _, jj) => (jj !== j && o.row[jj] !== null && t.rows[i][jj] !== null ? s + ((o.row[jj] as number) - (t.rows[i][jj] as number)) ** 2 : s), 0) })).sort((a, b) => a.d - b.d).slice(0, 2)
+          // like KNNImputer: average the squared gaps over the columns both rows have, so gaps do not look like similarity
+          const gap = (row: (number | null)[]) => { const both = t.columns.map((_, jj) => jj).filter(jj => row[jj] !== null && t.rows[i][jj] !== null); return both.length ? mean(both.map(jj => ((row[jj] as number) - (t.rows[i][jj] as number)) ** 2)) : Infinity }
+          const d = others.map(o => ({ o, d: gap(o.row) })).filter(x => x.d < Infinity).sort((a, b) => a.d - b.d).slice(0, 2)
+          if (!d.length) {
+            const val = mean(obs)
+            rows[i][j] = val
+            rec.f(() => ({ line: 4, note: `Row ${i}, ${c}: no other row shares a known column with it, so fall back to the column mean ${fmt(val, 1)}.`, vars: { row: i, column: c, fill: fmt(val, 1) }, row: [c, `row ${i}`, fmt(val, 1)], panels: [view([[i, j]], 'Filling')] }))
+            return
+          }
           const val = mean(d.map(x => x.o.row[j] as number))
           rows[i][j] = val
-          rec.f(() => ({ line: 4, note: `Row ${i}, ${c}: the 2 most similar rows (${d.map(x => x.o.k2).join(', ')}) have ${d.map(x => x.o.row[j]).join(' and ')}, so fill ${fmt(val, 1)}.`, vars: { row: i, column: c, fill: fmt(val, 1) }, row: [c, `row ${i}`, fmt(val, 1)], panels: [view([[i, j]], 'Filling')] }))
+          rec.f(() => ({ line: 4, note: `Row ${i}, ${c}: the most similar rows (${d.map(x => x.o.k2).join(', ')}) have ${d.map(x => x.o.row[j]).join(' and ')}, so fill ${fmt(val, 1)}.`, vars: { row: i, column: c, fill: fmt(val, 1) }, row: [c, `row ${i}`, fmt(val, 1)], panels: [view([[i, j]], 'Filling')] }))
         })
       } else {
         const stat = p.strategy === 'mean' ? mean(obs) : median(obs)

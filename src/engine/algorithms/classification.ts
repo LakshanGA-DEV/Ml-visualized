@@ -1,8 +1,8 @@
 import { blobs, moons, rings, twoClassOverlap, xor } from '../datasets'
 import { argmax, dist2, extent, mean, r, range, regionGrid, rng, sigmoid, variance } from '../math'
-import { binaryLabels, buildTree, labels, logisticFit, logisticProba, nClassesOf, predictTree, toXY, type TreeNode } from '../models'
-import { boundary, classLegend, fmt, pts2scene } from '../scene'
-import type { Algo, PlanePanel, PPath, Pt, XY } from '../types'
+import { autoScaler, binaryLabels, buildTree, labels, logisticFit, logisticProba, nClassesOf, predictTree, SCALE_NOTE, toXY, type TreeNode } from '../models'
+import { boundary, classLegend, fmt, plus, pts2scene } from '../scene'
+import { FAINT, type Algo, type PlanePanel, type PPath, type Pt, type XY } from '../types'
 import { toVisualTree } from './regression'
 
 // ============ Logistic regression ============
@@ -31,8 +31,9 @@ export const logreg: Algo = {
     'predict: 1 if p >= 0.5 else 0          # boundary is the line p = 0.5',
   ],
   run(pts: Pt[], p, rec) {
-    const e = extent(pts), X = toXY(pts), y = binaryLabels(pts).y, n = X.length
-    let w = [0, 0, 0]
+    const e = extent(pts), X = toXY(pts), { y, note: classNote } = binaryLabels(pts), n = X.length
+    const sc = autoScaler(X), Z = X.map(sc.apply)
+    let wz = [0, 0, 0], w = [0, 0, 0] // weights on the scaled features, and the same model in original units
     const l2 = 1 / (+p.C * n)
     const loss = () => -mean(X.map((x, i) => { const q = Math.min(1 - 1e-9, Math.max(1e-9, logisticProba(w, x))); return y[i] * Math.log(q) + (1 - y[i]) * Math.log(1 - q) }))
     const hist: XY[] = []
@@ -40,12 +41,13 @@ export const logreg: Algo = {
       const b = boundary(w, e.x, e.y)
       return { kind: 'plane', x: e.x, y: e.y, legend: classLegend(2), region: { ...regionGrid(e.x, e.y, (a, c) => (logisticProba(w, [a, c]) >= 0.5 ? 1 : 0)), o: 0.16 }, paths: [b, boundary(w, e.x, e.y, Math.log(0.8 / 0.2), 'muted', true), boundary(w, e.x, e.y, Math.log(0.2 / 0.8), 'muted', true)].filter(Boolean) as PPath[], points: pts2scene(pts, (_, i) => ({ c: y[i] })) }
     }
-    rec.f(() => ({ line: 1, note: 'All weights start at zero, so every point gets probability 0.5.', vars: { w1: 0, w2: 0, b: 0 }, panels: [scene()] }))
+    rec.f(() => ({ line: 1, note: `All weights start at zero, so every point gets probability 0.5.${classNote}${sc.on ? SCALE_NOTE : ''}`, vars: { w1: 0, w2: 0, b: 0 }, panels: [scene()] }))
     const E = +p.epochs, every = Math.max(1, Math.floor(E / 40))
     for (let ep = 0; ep < E; ep++) {
       const g = [0, 0, 0]
-      for (let i = 0; i < n; i++) { const err = logisticProba(w, X[i]) - y[i]; g[0] += err; g[1] += err * X[i][0]; g[2] += err * X[i][1] }
-      w = [w[0] - +p.lr * (g[0] / n), w[1] - +p.lr * (g[1] / n + l2 * w[1]), w[2] - +p.lr * (g[2] / n + l2 * w[2])]
+      for (let i = 0; i < n; i++) { const err = logisticProba(wz, Z[i]) - y[i]; g[0] += err; g[1] += err * Z[i][0]; g[2] += err * Z[i][1] }
+      wz = [wz[0] - +p.lr * (g[0] / n), wz[1] - +p.lr * (g[1] / n + l2 * wz[1]), wz[2] - +p.lr * (g[2] / n + l2 * wz[2])]
+      w = sc.unscale(wz)
       const L = loss()
       hist.push([ep + 1, L])
       if (ep < 3 || ep % every === 0 || ep === E - 1) {
@@ -55,7 +57,7 @@ export const logreg: Algo = {
       }
     }
     const acc = mean(X.map((x, i) => ((logisticProba(w, x) >= 0.5 ? 1 : 0) === y[i] ? 1 : 0)))
-    rec.f(() => ({ line: 7, note: `Final boundary: ${fmt(w[1])}·x + ${fmt(w[2])}·y + ${fmt(w[0])} = 0.`, panels: [scene(), { kind: 'plane', title: 'The sigmoid squashes any score into (0, 1)', x: [-6, 6], y: [0, 1], xLabel: 'z = w·x + b', yLabel: 'p', paths: [{ pts: range(61).map(i => [-6 + i * 0.2, sigmoid(-6 + i * 0.2)] as XY), tone: 'accent', w: 2 }], points: X.slice(0, 40).map((x, i) => { const z = w[0] + w[1] * x[0] + w[2] * x[1]; return { x: Math.max(-6, Math.min(6, z)), y: sigmoid(z), c: y[i], r: 3 } }) }] }))
+    rec.f(() => ({ line: 7, note: `Final boundary: ${fmt(w[1])}·x ${plus(w[2])}·y ${plus(w[0])} = 0.`, panels: [scene(), { kind: 'plane', title: 'The sigmoid squashes any score into (0, 1)', x: [-6, 6], y: [0, 1], xLabel: 'z = w·x + b', yLabel: 'p', paths: [{ pts: range(61).map(i => [-6 + i * 0.2, sigmoid(-6 + i * 0.2)] as XY), tone: 'accent', w: 2 }], points: X.slice(0, 40).map((x, i) => { const z = w[0] + w[1] * x[0] + w[2] * x[1]; return { x: Math.max(-6, Math.min(6, z)), y: sigmoid(z), c: y[i], r: 3 } }) }] }))
     return { headline: `Accuracy ${fmt(acc * 100, 1)}% with log-loss ${fmt(loss())}`, metrics: { accuracy: `${fmt(acc * 100, 1)}%`, 'log-loss': fmt(loss()), w1: fmt(w[1]), w2: fmt(w[2]), b: fmt(w[0]) }, columns: ['epoch', 'w1', 'w2', 'b', 'loss', 'accuracy'] }
   },
   complexity: { time: 'O(epochs · n · d)', space: 'O(n · d)', note: 'Same shape as linear regression, with a sigmoid on top.', model: n => n, sizes: [1000, 2000, 4000, 8000, 16000], gen: (n, s) => twoClassOverlap(n, s) },
@@ -83,14 +85,16 @@ export const softmax: Algo = {
   ],
   run(pts: Pt[], p, rec) {
     const e = extent(pts), X = toXY(pts), y = labels(pts), n = X.length, k = nClassesOf(pts)
+    const sc = autoScaler(X), S = X.map(sc.apply)
     const W = range(k).map(() => [0, 0, 0])
-    const probs = (x: number[]) => { const z = W.map(w => w[0] + w[1] * x[0] + w[2] * x[1]); const m = Math.max(...z); const ex = z.map(v => Math.exp(v - m)); const s = ex.reduce((a, b) => a + b, 0); return ex.map(v => v / s) }
+    const probs = (x0: number[]) => { const x = sc.apply(x0), z = W.map(w => w[0] + w[1] * x[0] + w[2] * x[1]); const m = Math.max(...z); const ex = z.map(v => Math.exp(v - m)); const s = ex.reduce((a, b) => a + b, 0); return ex.map(v => v / s) }
     const loss = () => -mean(X.map((x, i) => Math.log(Math.max(1e-12, probs(x)[y[i]]))))
     const E = +p.epochs, every = Math.max(1, Math.floor(E / 35))
     const scene = (hi = -1): PlanePanel => ({ kind: 'plane', x: e.x, y: e.y, legend: classLegend(k), region: { ...regionGrid(e.x, e.y, (a, c) => argmax(probs([a, c]))), o: 0.16 }, points: pts2scene(pts, (_, i) => ({ ring: i === hi ? 'accent' : undefined, r: i === hi ? 7 : 4 })) })
+    rec.f(() => ({ line: 1, note: `All weights start at zero, so each of the ${k} classes gets the same probability.${sc.on ? SCALE_NOTE : ''}`, vars: { k }, panels: [scene(0)] }))
     for (let ep = 0; ep < E; ep++) {
       const G = range(k).map(() => [0, 0, 0])
-      for (let i = 0; i < n; i++) { const P = probs(X[i]); for (let c = 0; c < k; c++) { const err = P[c] - (y[i] === c ? 1 : 0); G[c][0] += err; G[c][1] += err * X[i][0]; G[c][2] += err * X[i][1] } }
+      for (let i = 0; i < n; i++) { const P = probs(X[i]); for (let c = 0; c < k; c++) { const err = P[c] - (y[i] === c ? 1 : 0); G[c][0] += err; G[c][1] += err * S[i][0]; G[c][2] += err * S[i][1] } }
       for (let c = 0; c < k; c++) for (let j = 0; j < 3; j++) W[c][j] -= (+p.lr * G[c][j]) / n
       if (ep % every === 0 || ep === E - 1) {
         const L = loss(), P0 = probs(X[0]), ee = ep
@@ -112,8 +116,8 @@ export const knn: Algo = {
   data: 'labeled',
   params: [
     { key: 'k', label: 'k', type: 'range', min: 1, max: 15, step: 1, default: 5 },
-    { key: 'qx', label: 'Query x', type: 'range', min: -5, max: 5, step: 0.1, default: 0.3 },
-    { key: 'qy', label: 'Query y', type: 'range', min: -5, max: 5, step: 0.1, default: 0.2 },
+    { key: 'qx', label: 'Query x', type: 'range', fit: 'x', min: -5, max: 5, step: 0.1, default: 0.3 },
+    { key: 'qy', label: 'Query y', type: 'range', fit: 'y', min: -5, max: 5, step: 0.1, default: 0.2 },
   ],
   presets: [{ id: 'b3', name: 'Three classes', make: s => blobs(36, 3, s, 1.1) }, { id: 'moons', name: 'Moons', make: s => moons(50, s) }],
   code: [
@@ -149,7 +153,7 @@ export const gnb: Algo = {
   name: 'Gaussian Naive Bayes',
   topics: ['M041'],
   data: 'labeled',
-  params: [{ key: 'qx', label: 'Query x', type: 'range', min: -5, max: 5, step: 0.1, default: 0 }, { key: 'qy', label: 'Query y', type: 'range', min: -5, max: 5, step: 0.1, default: 0 }],
+  params: [{ key: 'qx', label: 'Query x', type: 'range', fit: 'x', min: -5, max: 5, step: 0.1, default: 0 }, { key: 'qy', label: 'Query y', type: 'range', fit: 'y', min: -5, max: 5, step: 0.1, default: 0 }],
   presets: [{ id: 'b2', name: 'Two classes', make: s => twoClassOverlap(50, s) }, { id: 'b3', name: 'Three classes', make: s => blobs(45, 3, s, 1) }],
   code: [
     'for c in classes:',
@@ -210,17 +214,21 @@ export const mnb: Algo = {
     const score = [Math.log(prior[0]), Math.log(prior[1])]
     words.forEach(w => {
       const j = vocab.indexOf(w)
-      const pw = [0, 1].map(c => ((j >= 0 ? cnt[c][j] : 0) + a) / (tot[c] + a * vocab.length))
+      if (j < 0) {
+        rec.f(() => ({ line: 1, note: `"${w}" never appears in the training emails, so CountVectorizer drops it and the scores stay the same.`, vars: { word: w }, row: [w, 'not in vocabulary', 'not in vocabulary', fmt(score[0], 2), fmt(score[1], 2)], panels: [] }))
+        return
+      }
+      const pw = [0, 1].map(c => (cnt[c][j] + a) / (tot[c] + a * vocab.length))
       score[0] += Math.log(pw[0]); score[1] += Math.log(pw[1])
       const s0 = score[0], s1 = score[1]
-      rec.f(() => ({ line: 4, note: `"${w}": P(w|ham) = ${fmt(pw[0], 4)}, P(w|spam) = ${fmt(pw[1], 4)}${j < 0 ? ' (unseen word: only smoothing keeps it from being zero)' : ''}.`, vars: { word: w, 'P(w|ham)': fmt(pw[0], 4), 'P(w|spam)': fmt(pw[1], 4), 'score[ham]': fmt(s0, 3), 'score[spam]': fmt(s1, 3) }, row: [w, fmt(pw[0], 4), fmt(pw[1], 4), fmt(s0, 2), fmt(s1, 2)], panels: [{ kind: 'bars', title: 'Running log-score', items: [{ label: 'ham', value: s0, tone: 'c0' }, { label: 'spam', value: s1, tone: 'c1' }] }] }))
+      rec.f(() => ({ line: 4, note: `"${w}": P(w|ham) = ${fmt(pw[0], 4)}, P(w|spam) = ${fmt(pw[1], 4)}.${cnt[0][j] === 0 || cnt[1][j] === 0 ? ` It never occurs in ${cnt[0][j] === 0 ? 'ham' : 'spam'}: only smoothing keeps that probability above zero.` : ''}`, vars: { word: w, 'P(w|ham)': fmt(pw[0], 4), 'P(w|spam)': fmt(pw[1], 4), 'score[ham]': fmt(s0, 3), 'score[spam]': fmt(s1, 3) }, row: [w, fmt(pw[0], 4), fmt(pw[1], 4), fmt(s0, 2), fmt(s1, 2)], panels: [{ kind: 'bars', title: 'Running log-score', items: [{ label: 'ham', value: s0, tone: 'c0' }, { label: 'spam', value: s1, tone: 'c1' }] }] }))
     })
     const m = Math.max(...score), pr = score.map(v => Math.exp(v - m)), z = pr[0] + pr[1]
     const lab = score[1] > score[0] ? 'spam' : 'ham'
     rec.f(() => ({ line: 5, note: `Prediction: ${lab} (P(spam) = ${fmt(pr[1] / z, 3)}).`, panels: [{ kind: 'bars', title: 'Posterior', domain: [0, 1], items: [{ label: 'ham', value: pr[0] / z, tone: 'c0', hi: lab === 'ham' }, { label: 'spam', value: pr[1] / z, tone: 'c1', hi: lab === 'spam' }] }] }))
     return { headline: `"${p.text}" → ${lab} (P(spam) = ${fmt(pr[1] / z, 3)})`, metrics: { 'P(spam)': fmt(pr[1] / z, 3) }, columns: ['word', 'P(w|ham)', 'P(w|spam)', 'score ham', 'score spam'] }
   },
-  complexity: { time: 'O(total words) to fit and to predict', space: 'O(k · V)', note: 'Benchmark scales the number of words in the message.', model: n => n, sizes: [], gen: () => null },
+  complexity: { time: 'O(total words) to fit and to predict', space: 'O(k · V)', note: 'Fitting counts words once; predicting adds one log-probability per word.', model: n => n, sizes: [], gen: () => null },
 }
 
 // ============ Decision-tree classification ============
@@ -346,7 +354,8 @@ export const svm: Algo = {
     'f(x) = Σ alpha_i y_i K(x_i, x) + b        # support vectors: alpha_i > 0',
   ],
   run(pts: Pt[], p, rec) {
-    const e = extent(pts), X = toXY(pts), y = binaryLabels(pts).y.map(v => (v ? 1 : -1)), n = X.length, C = +p.C, gm = +p.gamma
+    const e = extent(pts), bin = binaryLabels(pts), sc = autoScaler(toXY(pts))
+    const X = toXY(pts).map(sc.apply), y = bin.y.map(v => (v ? 1 : -1)), n = X.length, C = +p.C, gm = +p.gamma
     const K = (a: number[], b: number[]) => (p.kernel === 'rbf' ? Math.exp(-gm * ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2)) : p.kernel === 'poly' ? (a[0] * b[0] + a[1] * b[1] + 1) ** 2 : a[0] * b[0] + a[1] * b[1])
     const Km = X.map(a => X.map(b => K(a, b)))
     const al = new Array(n).fill(0)
@@ -355,10 +364,10 @@ export const svm: Algo = {
     const fi = (i: number) => al.reduce((s, a, j) => (a > 0 ? s + a * y[j] * Km[j][i] : s), b)
     const g = rng(3)
     const scene = (hi: number[] = []): PlanePanel => {
-      const grid = regionGrid(e.x, e.y, (a, c) => { const v = f([a, c]); return Math.abs(v) < 1 ? (v >= 0 ? 3 : 2) : v >= 0 ? 1 : 0 }, 40, 28)
-      return { kind: 'plane', x: e.x, y: e.y, legend: [...classLegend(2), { tone: 'muted', label: 'inside margin' }], region: { ...grid, cells: grid.cells.map(c => (c >= 2 ? c - 2 : c)), o: 0.14 }, texts: [], points: pts.map((pt, i) => ({ x: pt.x, y: pt.y, c: y[i] > 0 ? 1 : 0, r: al[i] > 1e-6 ? 6 : 4, ring: hi.includes(i) ? 'accent' : al[i] > 1e-6 ? 'ink' : undefined })) }
+      const grid = regionGrid(e.x, e.y, (a, c) => { const v = f(sc.apply([a, c])); return (v >= 0 ? 1 : 0) + (Math.abs(v) < 1 ? FAINT : 0) }, 40, 28)
+      return { kind: 'plane', x: e.x, y: e.y, legend: [...classLegend(2), { tone: 'muted', label: 'paler shade: inside the margin' }], region: { ...grid, o: 0.24 }, points: pts.map((pt, i) => ({ x: pt.x, y: pt.y, c: y[i] > 0 ? 1 : 0, r: al[i] > 1e-6 ? 6 : 4, ring: hi.includes(i) ? 'accent' : al[i] > 1e-6 ? 'ink' : undefined })) }
     }
-    rec.f(() => ({ line: 1, note: `All alphas start at zero. Kernel: ${p.kernel}. Ringed points will become support vectors.`, panels: [scene()] }))
+    rec.f(() => ({ line: 1, note: `All alphas start at zero. Kernel: ${p.kernel}. Ringed points will become support vectors.${bin.note}${sc.on ? SCALE_NOTE : ''}`, panels: [scene()] }))
     let passes = 0, it = 0, frames = 0
     while (passes < +p.passes && it < 60) {
       let changed = 0
@@ -389,7 +398,7 @@ export const svm: Algo = {
     }
     const sv = al.filter(a => a > 1e-6).length
     const acc = mean(X.map((x, i) => (Math.sign(f(x)) === y[i] ? 1 : 0)))
-    rec.f(() => ({ line: 7, note: `Converged with ${sv} support vectors. Only they define the boundary; deleting any other point changes nothing.`, vars: { SVs: sv, accuracy: `${fmt(acc * 100, 1)}%` }, panels: [scene()] }))
+    rec.f(() => ({ line: 7, note: `${passes >= +p.passes ? 'Converged' : `Stopped after ${it} sweeps`} with ${sv} support vectors. Only they define the boundary; deleting any other point changes nothing.`, vars: { SVs: sv, accuracy: `${fmt(acc * 100, 1)}%` }, panels: [scene()] }))
     return { headline: `${sv} support vectors, training accuracy ${fmt(acc * 100, 1)}%`, metrics: { 'support vectors': sv, accuracy: `${fmt(acc * 100, 1)}%` }, columns: ['sweep', 'pair', 'alpha_i', 'alpha_j', 'SVs'] }
   },
   complexity: { time: 'O(n²) to O(n³)', space: 'O(n²) kernel matrix', note: 'Kernel SVMs get slow past tens of thousands of rows.', model: n => n * n, sizes: [50, 100, 150, 200, 300], gen: (n, s) => blobs(n, 2, s) },
@@ -410,18 +419,18 @@ export const kernelLift: Algo = {
     '# kernels compute phi(a) · phi(b) without building phi',
   ],
   run(pts: Pt[], p, rec) {
-    const e = extent(pts), y = binaryLabels(pts).y
+    const e = extent(pts), { y, note: classNote } = binaryLabels(pts)
     const z = (a: number, b: number) => (p.map === 'radius' ? a * a + b * b : a * b)
     const lin = logisticFit(toXY(pts), y, { epochs: 300, lr: 0.5 })
     const accLin = mean(pts.map((pt, i) => ((logisticProba(lin, [pt.x, pt.y]) >= 0.5 ? 1 : 0) === y[i] ? 1 : 0)))
-    rec.f(() => ({ line: 2, note: `In the original space no straight line separates the classes (linear model accuracy ${fmt(accLin * 100, 1)}%).`, panels: [{ kind: 'plane', x: e.x, y: e.y, legend: classLegend(2), region: { ...regionGrid(e.x, e.y, (a, b) => (logisticProba(lin, [a, b]) >= 0.5 ? 1 : 0)), o: 0.15 }, points: pts2scene(pts) }] }))
+    rec.f(() => ({ line: 2, note: `In the original space, this is the best a straight line can do (linear model accuracy ${fmt(accLin * 100, 1)}%).${classNote}`, panels: [{ kind: 'plane', x: e.x, y: e.y, legend: classLegend(2), region: { ...regionGrid(e.x, e.y, (a, b) => (logisticProba(lin, [a, b]) >= 0.5 ? 1 : 0)), o: 0.15 }, points: pts2scene(pts, (_, i) => ({ c: y[i] })) }] }))
     const Z = pts.map(pt => z(pt.x, pt.y))
     const ze = extent(pts.map((pt, i) => ({ x: pt.x, y: Z[i] })))
     rec.f(() => ({ line: 1, note: `Plot x against the new feature z = ${p.map === 'radius' ? 'x² + y²' : 'x·y'}. Now a horizontal line separates the classes.`, panels: [{ kind: 'plane', title: 'Lifted view', x: ze.x, y: ze.y, xLabel: 'x', yLabel: 'z', points: pts.map((pt, i) => ({ x: pt.x, y: Z[i], c: y[i] })) }] }))
     const lifted = logisticFit(pts.map((pt, i) => [pt.x, pt.y, Z[i]]), y, { epochs: 600, lr: 0.3 })
     const pr = (a: number, b: number) => logisticProba(lifted, [a, b, z(a, b)])
     const acc = mean(pts.map((pt, i) => ((pr(pt.x, pt.y) >= 0.5 ? 1 : 0) === y[i] ? 1 : 0)))
-    rec.f(() => ({ line: 3, note: `A linear model on (x, y, z) reaches ${fmt(acc * 100, 1)}%. Mapped back, its boundary is a curve.`, row: ['linear on (x, y)', `${fmt(accLin * 100, 1)}%`], panels: [{ kind: 'plane', x: e.x, y: e.y, legend: classLegend(2), region: { ...regionGrid(e.x, e.y, (a, b) => (pr(a, b) >= 0.5 ? 1 : 0)), o: 0.18 }, points: pts2scene(pts) }] }))
+    rec.f(() => ({ line: 3, note: `A linear model on (x, y, z) reaches ${fmt(acc * 100, 1)}%. Mapped back, its boundary is a curve.`, row: ['linear on (x, y)', `${fmt(accLin * 100, 1)}%`], panels: [{ kind: 'plane', x: e.x, y: e.y, legend: classLegend(2), region: { ...regionGrid(e.x, e.y, (a, b) => (pr(a, b) >= 0.5 ? 1 : 0)), o: 0.18 }, points: pts2scene(pts, (_, i) => ({ c: y[i] })) }] }))
     rec.f(() => ({ line: 4, note: 'An RBF kernel does this with infinitely many features, computing only similarities between pairs of points.', row: ['linear on (x, y, z)', `${fmt(acc * 100, 1)}%`], panels: [] }))
     return { headline: `Accuracy ${fmt(accLin * 100, 1)}% → ${fmt(acc * 100, 1)}% after adding z`, metrics: { before: `${fmt(accLin * 100, 1)}%`, after: `${fmt(acc * 100, 1)}%` }, columns: ['model', 'accuracy'] }
   },
@@ -439,7 +448,7 @@ export const imbalance: Algo = {
     { key: 'ratio', label: 'Minority share', type: 'range', min: 0.05, max: 0.5, step: 0.05, default: 0.1 },
     { key: 'seed', label: 'Seed', type: 'range', min: 1, max: 99, step: 1, default: 8 },
   ],
-  presets: [{ id: 'imb', name: 'Rare positives', make: s => twoClassOverlap(80, s, 1.4, 0.1) }],
+  presets: [{ id: 'imb', name: 'Rare positives', make: s => twoClassOverlap(150, s, 1.4, 0.5) }],
   code: [
     'model = LogisticRegression().fit(X, y)         # baseline',
     'if fix == "weights": weight_c = n / (k * count_c)',
@@ -450,18 +459,19 @@ export const imbalance: Algo = {
   ],
   run(pts0: Pt[], p, rec) {
     const g = rng(+p.seed)
-    // re-balance the preset to the chosen ratio
-    const pos = pts0.filter(t => t.label === 1), neg = pts0.filter(t => t.label !== 1)
-    const want = Math.max(3, Math.round(neg.length * (+p.ratio / (1 - +p.ratio))))
+    // the rarest class is the minority; keep only as many of its points as the chosen share allows, never invent any
+    const raw = labels(pts0), count = (c: number) => raw.filter(v => v === c).length
+    const rare = Array.from(new Set(raw)).sort((a, b) => count(a) - count(b) || b - a)[0]
+    const pos = pts0.filter((_, i) => raw[i] === rare), neg = pts0.filter((_, i) => raw[i] !== rare)
+    const want = Math.min(pos.length, Math.max(3, Math.round(neg.length * (+p.ratio / (1 - +p.ratio)))))
     const pts = [...neg.map(t => ({ ...t, label: 0 })), ...pos.slice(0, want).map(t => ({ ...t, label: 1 }))]
-    while (pts.filter(t => t.label === 1).length < want) { const b = pos[g.int(pos.length)] ?? { x: 1, y: 1 }; pts.push({ x: r(b.x + g.normal() * 0.4, 2), y: r(b.y + g.normal() * 0.4, 2), label: 1 }) }
     const e = extent(pts), y = labels(pts)
     const recall = (w: number[], P: Pt[]) => { const ps = P.filter(t => t.label === 1); return ps.length ? mean(ps.map(t => (logisticProba(w, [t.x, t.y]) >= 0.5 ? 1 : 0))) : 0 }
     const accOf = (w: number[]) => mean(pts.map(t => ((logisticProba(w, [t.x, t.y]) >= 0.5 ? 1 : 0) === t.label ? 1 : 0)))
     const show = (w: number[], P: Pt[], extra: Pt[] = []): PlanePanel => ({ kind: 'plane', x: e.x, y: e.y, legend: [...classLegend(2, ['majority', 'minority']), ...(extra.length ? [{ tone: 'accent' as const, label: 'synthetic' }] : [])], region: { ...regionGrid(e.x, e.y, (a, b) => (logisticProba(w, [a, b]) >= 0.5 ? 1 : 0)), o: 0.15 }, points: [...pts2scene(P), ...extra.map(t => ({ x: t.x, y: t.y, c: 1, ring: 'accent' as const, r: 4 }))] })
     const base = logisticFit(toXY(pts), y, { epochs: 300 })
     const n1 = y.filter(v => v === 1).length
-    rec.f(() => ({ line: 1, note: `${n1} of ${pts.length} points are positive. The baseline gets ${fmt(accOf(base) * 100, 1)}% accuracy but recalls only ${fmt(recall(base, pts) * 100, 1)}% of positives.`, vars: { positives: n1, accuracy: `${fmt(accOf(base) * 100, 1)}%`, recall: `${fmt(recall(base, pts) * 100, 1)}%` }, row: ['baseline', `${fmt(accOf(base) * 100, 1)}%`, `${fmt(recall(base, pts) * 100, 1)}%`], panels: [show(base, pts)] }))
+    rec.f(() => ({ line: 1, note: `Class ${rare} is the minority: ${n1} of ${pts.length} points${want < pos.length ? ` (${pos.length - want} more were set aside to reach the chosen share)` : ''}. The baseline gets ${fmt(accOf(base) * 100, 1)}% accuracy but recalls only ${fmt(recall(base, pts) * 100, 1)}% of positives.`, vars: { positives: n1, accuracy: `${fmt(accOf(base) * 100, 1)}%`, recall: `${fmt(recall(base, pts) * 100, 1)}%` }, row: ['baseline', `${fmt(accOf(base) * 100, 1)}%`, `${fmt(recall(base, pts) * 100, 1)}%`], panels: [show(base, pts)] }))
     let fixed = base
     if (p.fix === 'weights') {
       const w = y.map(v => pts.length / (2 * (v === 1 ? n1 : pts.length - n1)))
@@ -485,7 +495,7 @@ export const imbalance: Algo = {
     rec.f(() => ({ line: 6, note: `After the fix: accuracy ${fmt(accOf(fixed) * 100, 1)}%, minority recall ${fmt(recall(fixed, pts) * 100, 1)}%. Accuracy alone hid the problem.`, row: [String(p.fix), `${fmt(accOf(fixed) * 100, 1)}%`, `${fmt(recall(fixed, pts) * 100, 1)}%`], panels: [show(fixed, pts)] }))
     return { headline: `Recall ${fmt(recall(base, pts) * 100, 1)}% → ${fmt(recall(fixed, pts) * 100, 1)}%`, metrics: { 'baseline recall': `${fmt(recall(base, pts) * 100, 1)}%`, 'fixed recall': `${fmt(recall(fixed, pts) * 100, 1)}%` }, columns: ['model', 'accuracy', 'minority recall'] }
   },
-  complexity: { time: 'O(m² ) neighbour search for SMOTE + O(epochs · n) fit', space: 'O(n)', note: 'm = minority count.', model: n => n, sizes: [400, 800, 1600], gen: (n, s) => twoClassOverlap(n, s, 1.4, 0.1) },
+  complexity: { time: 'O(m²) neighbour search for SMOTE + O(epochs · n) fit', space: 'O(n)', note: 'm = minority count.', model: n => n, sizes: [400, 800, 1600], gen: (n, s) => twoClassOverlap(n, s, 1.4, 0.1) },
 }
 
 // ============ Calibration ============
@@ -504,21 +514,23 @@ export const calibration: Algo = {
   ],
   run(_d, p, rec) {
     const g = rng(+p.seed), B = +p.bins
-    const true_p = range(400).map(() => g.next())
+    const half = 300 // Platt is fitted on the first half and every score below comes from the second half
+    const true_p = range(2 * half).map(() => g.next())
     const y = true_p.map(t => (g.next() < t ? 1 : 0))
     const logit = (v: number) => Math.log(Math.max(1e-6, v) / Math.max(1e-6, 1 - v))
     const raw = true_p.map(t => sigmoid(3 * logit(t))) // over-confident scores
-    const rel = (s: number[]) => range(B).map(b => { const ids = range(s.length).filter(i => s[i] >= b / B && (s[i] < (b + 1) / B || b === B - 1)); return ids.length ? [mean(ids.map(i => s[i])), mean(ids.map(i => y[i]))] as XY : null }).filter(Boolean) as XY[]
-    const brier = (s: number[]) => mean(s.map((v, i) => (v - y[i]) ** 2))
+    const test = range(half).map(i => half + i)
+    const rel = (s: number[]) => range(B).map(b => { const ids = test.filter(i => s[i] >= b / B && (s[i] < (b + 1) / B || b === B - 1)); return ids.length ? [mean(ids.map(i => s[i])), mean(ids.map(i => y[i]))] as XY : null }).filter(Boolean) as XY[]
+    const brier = (s: number[]) => mean(test.map(i => (s[i] - y[i]) ** 2))
     const diag = { pts: [[0, 0], [1, 1]] as XY[], tone: 'muted' as const, dash: true, w: 1.5 }
     const R1 = rel(raw)
     rec.f(() => ({ line: 2, note: `Reliability diagram: points below the diagonal mean the model says "90%" when it is right less often. Brier score ${fmt(brier(raw))}.`, vars: { brier: fmt(brier(raw)) }, row: ['raw', fmt(brier(raw))], panels: [{ kind: 'plane', title: 'Reliability', x: [0, 1], y: [0, 1], xLabel: 'predicted probability', yLabel: 'observed frequency', paths: [diag, { pts: R1, tone: 'c1', w: 2 }], points: R1.map(([a, b]) => ({ x: a, y: b, c: 1 })) }] }))
     const Z = raw.map(logit)
-    const w = logisticFit(Z.map(z => [z]), y, { epochs: 800, lr: 0.5 })
+    const w = logisticFit(Z.slice(0, half).map(z => [z]), y.slice(0, half), { epochs: 800, lr: 0.5 })
     const cal = Z.map(z => sigmoid(w[0] + w[1] * z))
     const R2 = rel(cal)
-    rec.f(() => ({ line: 3, note: `Platt scaling learned a = ${fmt(w[1])}, b = ${fmt(w[0])}. An a below 1 softens over-confident scores.`, vars: { a: fmt(w[1]), b: fmt(w[0]) }, panels: [{ kind: 'plane', title: 'Mapping raw → calibrated', x: [0, 1], y: [0, 1], xLabel: 'raw p', yLabel: 'calibrated p', paths: [diag, { pts: range(51).map(i => { const v = Math.min(0.999, Math.max(0.001, i / 50)); return [v, sigmoid(w[0] + w[1] * logit(v))] as XY }), tone: 'accent', w: 2 }] }] }))
-    rec.f(() => ({ line: 4, note: `Calibrated curve hugs the diagonal. Brier score ${fmt(brier(raw))} → ${fmt(brier(cal))}.`, row: ['Platt', fmt(brier(cal))], panels: [{ kind: 'plane', title: 'Reliability after calibration', x: [0, 1], y: [0, 1], xLabel: 'predicted probability', yLabel: 'observed frequency', legend: [{ tone: 'c1', label: 'raw' }, { tone: 'c0', label: 'calibrated' }], paths: [diag, { pts: R1, tone: 'c1', w: 1.5, dash: true }, { pts: R2, tone: 'c0', w: 2.5 }], points: R2.map(([a, b]) => ({ x: a, y: b, c: 0 })) }] }))
+    rec.f(() => ({ line: 3, note: `Fitted on ${half} held-out rows, Platt scaling learned a = ${fmt(w[1])}, b = ${fmt(w[0])}. An a below 1 softens over-confident scores.`, vars: { a: fmt(w[1]), b: fmt(w[0]) }, panels: [{ kind: 'plane', title: 'Mapping raw → calibrated', x: [0, 1], y: [0, 1], xLabel: 'raw p', yLabel: 'calibrated p', paths: [diag, { pts: range(51).map(i => { const v = Math.min(0.999, Math.max(0.001, i / 50)); return [v, sigmoid(w[0] + w[1] * logit(v))] as XY }), tone: 'accent', w: 2 }] }] }))
+    rec.f(() => ({ line: 4, note: `On ${half} fresh rows the calibrated curve hugs the diagonal. Brier score ${fmt(brier(raw))} → ${fmt(brier(cal))}.`, row: ['Platt', fmt(brier(cal))], panels: [{ kind: 'plane', title: 'Reliability after calibration', x: [0, 1], y: [0, 1], xLabel: 'predicted probability', yLabel: 'observed frequency', legend: [{ tone: 'c1', label: 'raw' }, { tone: 'c0', label: 'calibrated' }], paths: [diag, { pts: R1, tone: 'c1', w: 1.5, dash: true }, { pts: R2, tone: 'c0', w: 2.5 }], points: R2.map(([a, b]) => ({ x: a, y: b, c: 0 })) }] }))
     return { headline: `Brier ${fmt(brier(raw))} → ${fmt(brier(cal))}`, metrics: { 'Brier raw': fmt(brier(raw)), 'Brier calibrated': fmt(brier(cal)) }, columns: ['scores', 'Brier'] }
   },
   complexity: { time: 'O(n) binning + O(epochs · n) Platt fit', space: 'O(n)', note: 'Needs a held-out set the model did not train on.', model: n => n, sizes: [], gen: () => null },

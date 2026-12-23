@@ -30,10 +30,12 @@ export function rng(seed: number) {
 }
 export type Rng = ReturnType<typeof rng>
 
-export const sum = (a: number[]) => a.reduce((s, v) => s + v, 0)
+const sum = (a: number[]) => a.reduce((s, v) => s + v, 0)
 export const mean = (a: number[]) => (a.length ? sum(a) / a.length : 0)
 export const variance = (a: number[]) => { const m = mean(a); return a.length ? mean(a.map(v => (v - m) ** 2)) : 0 }
 export const std = (a: number[]) => Math.sqrt(variance(a))
+/** Standard deviation with n − 1 in the denominator, which is what pandas describe() reports. */
+export const sampleStd = (a: number[]) => (a.length > 1 ? Math.sqrt((variance(a) * a.length) / (a.length - 1)) : NaN)
 export const median = (a: number[]) => quantile(a, 0.5)
 export function quantile(a: number[], q: number) {
   if (!a.length) return 0
@@ -42,10 +44,8 @@ export function quantile(a: number[], q: number) {
   const lo = Math.floor(pos), hi = Math.ceil(pos)
   return s[lo] + (s[hi] - s[lo]) * (pos - lo)
 }
-export const dot = (a: number[], b: number[]) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s }
 export const dist2 = (ax: number, ay: number, bx: number, by: number) => (ax - bx) ** 2 + (ay - by) ** 2
 export const sigmoid = (z: number) => 1 / (1 + Math.exp(-Math.max(-35, Math.min(35, z))))
-export const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
 export const r = (v: number, d = 3) => { const f = 10 ** d; return Math.round(v * f) / f }
 export const argmax = (a: number[]) => a.reduce((bi, v, i) => (v > a[bi] ? i : bi), 0)
 export const range = (n: number) => Array.from({ length: n }, (_, i) => i)
@@ -119,9 +119,3 @@ export function regionGrid(x: XY, y: XY, fn: (px: number, py: number) => number,
 
 export const sampleCurve = (x: XY, fn: (v: number) => number, n = 80): XY[] =>
   range(n + 1).map(i => { const v = x[0] + (i / n) * (x[1] - x[0]); return [v, fn(v)] as XY })
-
-export function accuracy(y: number[], p: number[]) {
-  let c = 0
-  for (let i = 0; i < y.length; i++) if (y[i] === p[i]) c++
-  return y.length ? c / y.length : 0
-}

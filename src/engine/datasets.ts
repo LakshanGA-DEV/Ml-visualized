@@ -16,11 +16,12 @@ export function blobs(n: number, k: number, seed: number, spread = 0.7, labeled 
   })
 }
 
-export function moons(n: number, seed: number, noise = 0.15): Pt[] {
+/** Two interlocking arcs. `even` spreads points along each arc, so no random gap cuts a moon in half. */
+export function moons(n: number, seed: number, noise = 0.15, even = false): Pt[] {
   const g = rng(seed)
   return Array.from({ length: n }, (_, i) => {
     const c = i % 2
-    const t = g.next() * Math.PI
+    const t = (even ? (Math.floor(i / 2) + g.next()) / Math.ceil(n / 2) : g.next()) * Math.PI
     const x = c === 0 ? Math.cos(t) : 1 - Math.cos(t)
     const y = c === 0 ? Math.sin(t) : 0.5 - Math.sin(t)
     return { x: R(x * 2 + g.normal() * noise * 2), y: R(y * 2 + g.normal() * noise * 2), label: c }

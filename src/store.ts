@@ -14,6 +14,7 @@ interface State {
   speed: number
   setSpeed: (s: number) => void
   toggleCheck: (code: string, i: number) => void
+  restoreProgress: (p: Record<string, boolean[]>) => void
   visit: (code: string) => void
   setParams: (algoId: string, p: Params) => void
   setPreset: (algoId: string, id: string) => void
@@ -47,6 +48,8 @@ export const useStore = create<State>()(
         cur[i] = !cur[i]
         return { progress: { ...s.progress, [code]: cur } }
       }),
+      // merge: a tick from either side is kept, so restoring an old backup never loses newer work
+      restoreProgress: p => set(s => ({ progress: { ...s.progress, ...Object.fromEntries(Object.entries(p).map(([c, v]) => [c, v.map((on, i) => on || (s.progress[c]?.[i] ?? false))])) } })),
       visit: code => set({ lastVisited: code }),
       setParams: (algoId, p) => set(s => ({ params: { ...s.params, [algoId]: p } })),
       // switching to a preset keeps your data, so you can come back to it from the Data menu
@@ -63,3 +66,15 @@ export const useStore = create<State>()(
 )
 
 export const doneCount = (p: Record<string, boolean[]>) => Object.values(p).filter(v => v.every(Boolean)).length
+
+const BACKUP = 'ml-visualized-progress'
+export const encodeBackup = (progress: Record<string, boolean[]>) => JSON.stringify({ type: BACKUP, version: 1, progress }, null, 2)
+/** Read a backup file; returns null for anything that is not one. Unknown topics and odd values are dropped. */
+export function decodeBackup(text: string): Record<string, boolean[]> | null {
+  try {
+    const v = JSON.parse(text)
+    if (v?.type !== BACKUP || !v.progress || typeof v.progress !== 'object') return null
+    const ok = Object.entries(v.progress).filter((e): e is [string, boolean[]] => /^M0\d\d$/.test(e[0]) && Array.isArray(e[1]) && e[1].length === CHECKS.length && e[1].every(b => typeof b === 'boolean'))
+    return Object.fromEntries(ok)
+  } catch { return null }
+}

@@ -25,25 +25,26 @@ export const forecast: Algo = {
     'MAE = mean(|s[test] - y_hat|)',
   ],
   run(s: number[], p, rec) {
-    const h = Math.min(+p.horizon, s.length - 15), cut = s.length - h, W = +p.window
+    const h = Math.max(1, Math.min(+p.horizon, Math.floor(s.length * 0.4))), cut = s.length - h // always keep 60% to learn from
+    const W = p.method === 'ar' ? Math.max(1, Math.min(+p.window, cut - 3)) : Math.min(+p.window, cut)
     const yr = extent(s.map((v, i) => ({ x: i, y: v }))).y
     const pred: XY[] = []
     let w: number[] = []
     if (p.method === 'ar') {
-      const L = Math.min(W, cut - 3), rows: number[][] = [], ys: number[] = []
-      for (let t = L; t < cut; t++) { rows.push([1, s[t - 1], s[t - L]]); ys.push(s[t]) }
+      const rows: number[][] = [], ys: number[] = []
+      for (let t = W; t < cut; t++) { rows.push([1, s[t - 1], s[t - W]]); ys.push(s[t]) }
       w = lstsq(rows, ys, 0.01)
     }
     let level = mean(s.slice(0, 3))
     for (let t = 1; t < cut; t++) level = +p.alpha * s[t] + (1 - +p.alpha) * level
     const scene = (): PlanePanel => ({ kind: 'plane', x: [0, s.length - 1], y: yr, xLabel: 't', yLabel: 'value', legend: [{ tone: 'c0', label: 'history' }, { tone: 'c1', label: 'future (hidden)' }, { tone: 'accent', label: 'forecast' }], rects: [{ x1: cut - 0.5, x2: s.length - 0.5, y1: yr[0], y2: yr[1], tone: 'muted', fill: true, o: 0.08 }], paths: [{ pts: s.slice(0, cut).map((v, i) => [i, v] as XY), tone: 'c0', w: 1.8 }, { pts: s.slice(cut - 1).map((v, i) => [cut - 1 + i, v] as XY), tone: 'c1', w: 1.5, dash: true }, { pts: pred.slice(), tone: 'accent', w: 2.5 }], points: pred.map(([x, v]) => ({ x, y: v, c: -1, tone: 'accent' as const, r: 3 })) })
-    rec.f(() => ({ line: 2, note: `Train on the first ${cut} points; the last ${h} are the future we try to predict.`, vars: { train: cut, test: h }, panels: [scene()] }))
+    rec.f(() => ({ line: 2, note: `Train on the first ${cut} points; the last ${h} are the future we try to predict.${h < +p.horizon || (p.method !== 'ses' && W < +p.window) ? ' The series is short, so the test period or window was reduced to fit.' : ''}`, vars: { train: cut, test: h, ...(p.method === 'ses' ? {} : { window: W }) }, panels: [scene()] }))
     const hist = s.slice(0, cut)
     for (let t = cut; t < s.length; t++) {
       let yh = 0
       if (p.method === 'ma') yh = mean(hist.slice(-W))
       else if (p.method === 'ses') yh = level
-      else { const L = Math.min(W, cut - 3); yh = w[0] + w[1] * hist[hist.length - 1] + w[2] * hist[hist.length - L] }
+      else yh = w[0] + w[1] * hist[hist.length - 1] + w[2] * hist[hist.length - W]
       pred.push([t, yh])
       hist.push(s[t]) // walk-forward: reveal truth after predicting
       if (p.method === 'ses') level = +p.alpha * s[t] + (1 - +p.alpha) * level
@@ -76,8 +77,9 @@ export const reckit: Algo = {
     'DCG = Σ hits[i] / log2(i + 2);  NDCG = DCG / ideal DCG    # rewards early hits',
   ],
   run(_d, p, rec) {
-    const recs = String(p.recs).split(',').map(s => s.trim()).filter(Boolean)
-    const rel = new Set(String(p.rel).split(',').map(s => s.trim()).filter(Boolean))
+    // case does not matter, and a repeated recommendation only counts once
+    const list = (v: unknown) => { const seen = new Set<string>(); return String(v).split(',').map(s => s.trim()).filter(s => s && !seen.has(s.toLowerCase()) && seen.add(s.toLowerCase())) }
+    const recs = list(p.recs), liked = new Set(list(p.rel).map(s => s.toLowerCase())), rel = { size: liked.size, has: (s: string) => liked.has(s.toLowerCase()) }
     const k = Math.min(+p.k, recs.length)
     if (!k || !rel.size) {
       rec.f(() => ({ line: 1, note: 'Add at least one recommended item and one item the user liked to compute ranking metrics.', panels: [] }))
@@ -148,7 +150,7 @@ export const active: Algo = {
     '    ask the human for y[i]; move i to labelled',
   ],
   run(pts: Pt[], p, rec) {
-    const X = toXY(pts), y = binaryLabels(pts).y, e = extent(pts), g = rng(5)
+    const X = toXY(pts), { y, note: classNote } = binaryLabels(pts), e = extent(pts), g = rng(5)
     if (y.indexOf(0) < 0 || y.indexOf(1) < 0) {
       rec.f(() => ({ line: 1, note: 'Active learning here needs at least two classes in the pool. Add points of a second class.', panels: [{ kind: 'plane', x: e.x, y: e.y, points: pts2scene(pts) }] }))
       return { headline: 'Need two classes to start' }
@@ -162,7 +164,7 @@ export const active: Algo = {
       const pick = p.strategy === 'random' ? pool[g.int(pool.length)] : pool.reduce((b, i) => (Math.abs(pr(X[i]) - 0.5) < Math.abs(pr(X[b]) - 0.5) ? i : b), pool[0])
       const acc = mean(X.map((x, i) => ((pr(x) >= 0.5 ? 1 : 0) === y[i] ? 1 : 0)))
       const L = lab.slice(), qq = q
-      rec.f(() => ({ line: 4, note: `Query ${qq + 1}: ask for the label of point ${pick} (p = ${fmt(pr(X[pick]), 2)}). Accuracy on the full pool: ${fmt(acc * 100, 1)}% with ${L.length} labels.`, vars: { labels: L.length, picked: pick, 'p(picked)': fmt(pr(X[pick]), 2) }, row: [L.length, `${fmt(acc * 100, 1)}%`], panels: [{ kind: 'plane', x: e.x, y: e.y, legend: classLegend(2), region: { nx: 30, ny: 22, cells: range(30 * 22).map(k => { const i = k % 30, j = Math.floor(k / 30); return pr([e.x[0] + ((i + 0.5) / 30) * (e.x[1] - e.x[0]), e.y[0] + ((j + 0.5) / 22) * (e.y[1] - e.y[0])]) >= 0.5 ? 1 : 0 }), o: 0.14 }, points: pts.map((pt, i) => ({ x: pt.x, y: pt.y, c: L.includes(i) ? y[i] : -1, o: L.includes(i) ? 1 : 0.3, r: L.includes(i) ? 5 : 3.5, ring: i === pick ? 'accent' : undefined })) }] }))
+      rec.f(() => ({ line: 4, note: `Query ${qq + 1}: ask for the label of point ${pick} (p = ${fmt(pr(X[pick]), 2)}). Accuracy on the full pool: ${fmt(acc * 100, 1)}% with ${L.length} labels.${qq === 0 ? classNote : ''}`, vars: { labels: L.length, picked: pick, 'p(picked)': fmt(pr(X[pick]), 2) }, row: [L.length, `${fmt(acc * 100, 1)}%`], panels: [{ kind: 'plane', x: e.x, y: e.y, legend: classLegend(2), region: { nx: 30, ny: 22, cells: range(30 * 22).map(k => { const i = k % 30, j = Math.floor(k / 30); return pr([e.x[0] + ((i + 0.5) / 30) * (e.x[1] - e.x[0]), e.y[0] + ((j + 0.5) / 22) * (e.y[1] - e.y[0])]) >= 0.5 ? 1 : 0 }), o: 0.14 }, points: pts.map((pt, i) => ({ x: pt.x, y: pt.y, c: L.includes(i) ? y[i] : -1, o: L.includes(i) ? 1 : 0.3, r: L.includes(i) ? 5 : 3.5, ring: i === pick ? 'accent' : undefined })) }] }))
       lab.push(pick)
     }
     return { headline: `${lab.length} labels requested with ${p.strategy} sampling`, columns: ['labels used', 'pool accuracy'] }
@@ -192,7 +194,11 @@ export const bkt: Algo = {
     '    P = P_post + (1 - P_post) · T        # chance to learn this step',
   ],
   run(_d, p, rec) {
-    const ans = String(p.answers).split(/[ ,]+/).map(s => (s.trim() === '1' ? 1 : 0))
+    const ans = (String(p.answers).match(/[01]/g) ?? []).map(Number)
+    if (!ans.length) {
+      rec.f(() => ({ line: 1, note: 'Enter the answers as 1 (right) and 0 (wrong), for example 0,1,1.', panels: [] }))
+      return { headline: 'Enter at least one answer' }
+    }
     let P = +p.pL0
     const G = +p.pG, S = +p.pS, T = +p.pT
     const hist: XY[] = [[0, P]]

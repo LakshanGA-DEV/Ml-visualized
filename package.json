@@ -1,6 +1,6 @@
 {
   "name": "ml-visualized",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "license": "MIT",
   "description": "Python-Tutor-style visualizer for 85 machine learning topics",
   "scripts": {
@@ -8,14 +8,16 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "lint": "oxlint",
+    "typecheck": "tsc --noEmit",
+    "check": "npm run lint && npm test && npm run build"
   },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/LakshanGA-DEV/ml-visualized.git"
   },
-  "keywords": [],
-  "author": "",
+  "keywords": ["machine-learning", "visualization", "education", "algorithms", "react", "typescript"],
+  "author": "Lakshan G A",
   "bugs": {
     "url": "https://github.com/LakshanGA-DEV/ml-visualized/issues"
   },
@@ -25,18 +27,19 @@
     "@fontsource/schibsted-grotesk": "^5.3.1",
     "d3-scale": "^4.0.3",
     "katex": "^0.19.1",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "react-router-dom": "^6.30.6",
-    "zustand": "^5.1.0"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.8",
+    "zustand": "^5.1.1"
   },
   "devDependencies": {
     "@types/d3-scale": "^4.0.9",
-    "@types/react": "^18.3.32",
-    "@types/react-dom": "^18.3.7",
-    "@vitejs/plugin-react": "^6.3.1",
-    "typescript": "^7.0.2",
-    "vite": "^8.4.2",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "oxlint": "^1.99.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
     "vitest": "^5.1.2"
   },
   "type": "module",

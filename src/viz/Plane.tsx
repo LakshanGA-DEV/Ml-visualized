@@ -1,12 +1,24 @@
 import { scaleLinear } from 'd3-scale'
 import { memo, useId, useMemo, useState } from 'react'
-import type { PlanePanel } from '../engine/types'
+import { FAINT, type PlanePanel } from '../engine/types'
 import { classColor, shapePath, toneVar } from './tone'
 import { useWidth } from './useWidth'
 
 const ML = 46, MR = 12, MT = 10, MB = 36
 
 const fmtTick = (v: number) => (Math.abs(v) >= 1000 ? `${v / 1000}k` : String(Math.round(v * 1000) / 1000))
+
+/** Join neighbouring cells of one class into a single rectangle: far fewer SVG nodes per frame. */
+export function regionRuns({ nx, cells }: NonNullable<PlanePanel['region']>) {
+  const runs: { c: number; i: number; j: number; len: number }[] = []
+  cells.forEach((c, k) => {
+    if (c < 0) return
+    const i = k % nx, j = Math.floor(k / nx), last = runs[runs.length - 1]
+    if (last && last.j === j && last.c === c && last.i + last.len === i) last.len++
+    else runs.push({ c, i, j, len: 1 })
+  })
+  return runs
+}
 
 function Plane({ p }: { p: PlanePanel }) {
   const clip = useId().replace(/:/g, '')
@@ -56,11 +68,10 @@ function Plane({ p }: { p: PlanePanel }) {
         <g clipPath={`url(#${clip})`}>
           {p.region && (
             <g opacity={p.region.o ?? 0.15} shapeRendering="crispEdges">
-              {p.region.cells.map((c, k) => {
-                if (c < 0) return null
-                const i = k % p.region!.nx, j = Math.floor(k / p.region!.nx)
+              {regionRuns(p.region).map(({ c, i, j, len }) => {
                 const cw = pw / p.region!.nx, ch = ph / p.region!.ny
-                return <rect key={k} x={ML + i * cw} y={H - MB - (j + 1) * ch} width={cw + 0.8} height={ch + 0.8} fill={classColor(c)} />
+                const faint = c >= FAINT, over = faint ? 0 : 0.8 // overlap hides hairline gaps, but would show as stripes where shading is see-through
+                return <rect key={`${i},${j}`} x={ML + i * cw} y={H - MB - (j + 1) * ch} width={len * cw + over} height={ch + over} fill={classColor(c % FAINT)} opacity={faint ? 0.4 : undefined} />
               })}
             </g>
           )}
