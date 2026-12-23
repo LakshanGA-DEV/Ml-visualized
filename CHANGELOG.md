@@ -27,8 +27,6 @@
 - Search feedback on the board, including a message when nothing matches.
 - A panel that fails to draw shows a message instead of breaking the page.
 - 148 new tests (264 total): edge-case robustness, performance budgets, and server-side rendering of every page, summary and visualiser tab.
-- "How this was built: AI-assisted, human-directed" section in the README.
-
 ## 1.0.0
 
 - First release: chess-board home, 58 step-by-step visualisers covering all 85 topics, summaries, complexity benchmarks, your-own-data editor, Problem Lab, CI/CD to GitHub Pages.

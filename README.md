@@ -31,22 +31,6 @@ Some topics are taught with **simplified from-scratch versions**, not the real l
 
 Each summary gives the real library syntax.
 
-## How this was built: AI-assisted, human-directed
-
-This project was built **with AI assistance, not by handing everything to an AI**. Being clear about this matters to me, because the point of the project is to learn ML properly.
-
-| Part of the work | Who did it |
-|---|---|
-| The 85-topic curriculum (M001–M085) and the finish-a-topic checklist | Me, from my own ML study cheat sheet |
-| The idea and the requirements: Python Tutor-style stepping, complexity graphs, solving my own data, summaries in my preferred teaching order, a personal chess-board theme | Me |
-| Choosing the direction, approving the design and asking for the quality and performance pass | Me |
-| Writing most of the TypeScript code, the first drafts of the summaries and the tests | AI-assisted: Claude (Anthropic), in pair-programming sessions |
-| Making sure the code is correct | 264 automated tests and a headless-browser sweep of every page, run in CI on every change. The project does not rely on trusting the AI's output |
-
-**How I use it so the learning stays mine:** a square on the board only turns gold when I can explain the topic in my own words, work a small exercise *without copying a solution*, run a tiny experiment, and explain it again later without notes. The app shows me the internals; the understanding has to come from me.
-
-If I rewrite or extend parts of the code myself, I will list them here so it stays clear what is independent work and what was AI-assisted.
-
 ## Tech stack
 
 | Layer | Choice | Why |
