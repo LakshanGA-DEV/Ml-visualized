@@ -16,6 +16,28 @@ The **Problem Lab** reads the shape of pasted numbers (one column, x/y, or x/y/c
 
 Your data can be on any scale. Exam marks out of 100 or prices in thousands are standardised where the algorithm needs it (and the page says so), and sliders such as DBSCAN's `eps` or a query point move to fit your numbers.
 
+## Screenshots
+
+### The board
+
+![Chess-board home screen with all 85 topics in 8 module files](docs/screenshots/board.png)
+
+### Step-by-step visualiser
+
+![K-means running line by line with its code, variables, plot and step table](docs/screenshots/visualiser.png)
+
+![Support vector machine after converging, with its decision regions and margin](docs/screenshots/svm.png)
+
+### Topic summary and Problem Lab
+
+![K-means summary with the finish-this-square checklist](docs/screenshots/summary.png)
+
+![Problem Lab reading pasted data and suggesting classifiers](docs/screenshots/lab.png)
+
+### On a phone
+
+<img src="docs/screenshots/mobile.png" alt="The board on a phone screen" width="320">
+
 ## Coverage
 
 | | |
