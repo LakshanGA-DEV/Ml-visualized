@@ -1,17 +1,45 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ChangeEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { MODULES, TOPICS } from '../content/topics'
-import { useStore } from '../store'
+import { decodeBackup, encodeBackup, useStore } from '../store'
 
 const FILES = 'abcdefgh'
 // Start loading the topic page code as soon as the pointer heads for a square.
 let prefetched = false
 const prefetch = () => { if (!prefetched) { prefetched = true; void import('./TopicPage') } }
 
+/** Progress lives in this browser only, so let people carry it to another one. */
+function Backup() {
+  const progress = useStore(s => s.progress)
+  const restore = useStore(s => s.restoreProgress)
+  const [msg, setMsg] = useState('')
+  const save = () => {
+    const url = URL.createObjectURL(new Blob([encodeBackup(progress)], { type: 'application/json' }))
+    Object.assign(document.createElement('a'), { href: url, download: 'ml-visualized-progress.json' }).click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+  const load = async (e: ChangeEvent<HTMLInputElement>) => {
+    const input = e.target, file = input.files?.[0]
+    if (!file) return
+    const p = decodeBackup(await file.text())
+    if (p) restore(p)
+    setMsg(p ? `Restored progress for ${Object.keys(p).length} topic(s).` : 'That file is not a progress backup.')
+    input.value = ''
+  }
+  return (
+    <div className="backup">
+      <button className="btn ghost" onClick={save} disabled={!Object.keys(progress).length}>Back up progress</button>
+      <label className="btn ghost">Restore progress<input className="sr-only" type="file" accept="application/json,.json" onChange={load} /></label>
+      <span className="hint" role="status">{msg || 'Progress is saved in this browser only.'}</span>
+    </div>
+  )
+}
+
 export default function Board() {
   const progress = useStore(s => s.progress)
   const last = useStore(s => s.lastVisited)
   const [q, setQ] = useState('')
+  useEffect(() => { document.title = 'ML Visualized' }, [])
   const match = useMemo(() => {
     const s = q.trim().toLowerCase()
     if (!s) return null
@@ -30,7 +58,7 @@ export default function Board() {
           <input id="search" className="search" type="search" placeholder="Find a topic, e.g. lasso or M057" value={q} onChange={e => setQ(e.target.value)} />
           {last && <Link className="btn primary" to={`/t/${last}`}>Resume {last}</Link>}
         </div>
- </section>
+      </section>
       {match && <p className="hint" role="status" style={{ margin: '0 0 12px' }}>{match.size ? `${match.size} square${match.size === 1 ? '' : 's'} match "${q.trim()}". Others are dimmed.` : `No topic matches "${q.trim()}". Try a code like M057 or a word like tree.`}</p>}
 
       <div className="board" role="list" aria-label="Topic board">
@@ -67,6 +95,7 @@ export default function Board() {
         <span><span style={{ color: 'var(--gold)' }}>♞</span>Where you left off</span>
         <span>Gold edge: all four steps done</span>
       </div>
+      <Backup />
     </>
   )
 }

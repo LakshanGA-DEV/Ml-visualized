@@ -35,7 +35,8 @@ export const kmeans: Algo = {
     const k = Math.min(+p.k, pts.length), g = rng(+p.seed), e = extent(pts)
     let C: XY[] = []
     if (p.init === 'plus') {
-      C.push([pts[g.int(pts.length)].x, pts[g.int(pts.length)].y])
+      const first = pts[g.int(pts.length)]
+      C.push([first.x, first.y])
       while (C.length < k) {
         const d = pts.map(q => Math.min(...C.map(c => dist2(q.x, q.y, c[0], c[1]))))
         let t = g.next() * d.reduce((a, b) => a + b, 0), i = 0
@@ -172,11 +173,11 @@ export const dbscan: Algo = {
   topics: ['M059'],
   data: 'points',
   params: [
-    { key: 'eps', label: 'eps (radius)', type: 'range', min: 0.2, max: 2, step: 0.05, default: 0.75 },
+    { key: 'eps', label: 'eps (radius)', type: 'range', fit: 'radius', min: 0.2, max: 2, step: 0.05, default: 0.65 },
     { key: 'minPts', label: 'min_samples', type: 'range', min: 2, max: 10, step: 1, default: 4 },
   ],
   presets: [
-    { id: 'moons', name: 'Two moons', make: s => moons(70, s, 0.08).map(p => ({ x: p.x, y: p.y })) },
+    { id: 'moons', name: 'Two moons', make: s => moons(80, s, 0.06, true).map(p => ({ x: p.x, y: p.y })) },
     { id: 'blobs', name: 'Blobs plus noise', make: s => { const b = blobs(50, 3, s, 0.45, false); const g = rng(s + 3); for (let i = 0; i < 8; i++) b.push({ x: r(g.next() * 8 - 4, 2), y: r(g.next() * 8 - 4, 2) }); return b } },
   ],
   code: [
@@ -348,7 +349,7 @@ export const iforest: Algo = {
   data: 'points',
   params: [
     { key: 'trees', label: 'Trees', type: 'range', min: 5, max: 60, step: 5, default: 30 },
-    { key: 'target', label: 'Point to isolate (index)', type: 'range', min: 0, max: 49, step: 1, default: 0 },
+    { key: 'target', label: 'Point to isolate (index)', type: 'range', fit: 'index', min: 0, max: 49, step: 1, default: 0 },
     { key: 'seed', label: 'Seed', type: 'range', min: 1, max: 99, step: 1, default: 3 },
   ],
   presets: [{ id: 'blob', name: 'One blob with outliers', make: s => { const b = blobs(40, 1, s, 0.8, false).map(q => ({ x: q.x - 3, y: q.y })); const g = rng(s + 1); b.unshift({ x: 3.2, y: 2.6 }, { x: -2.5, y: 3.4 }); for (let i = 0; i < 3; i++) b.push({ x: r(g.next() * 6 - 3, 2), y: r(g.next() * 6 - 3, 2) }); return b } }],
@@ -423,13 +424,13 @@ export const apriori: Algo = {
     'rules: A -> B with conf = sup(A∪B)/sup(A), lift = conf/sup(B)',
   ],
   run(tx: string[][], p, rec) {
-    const minSup = +p.minSup, N = tx.length
+    const minSup = +p.minSup - 1e-9, minConf = +p.minConf - 1e-9, N = tx.length // tolerance: 0.3 must count as 0.3
     const sup = (s: string[]) => tx.filter(t => s.every(i => t.includes(i))).length / N
     const items = Array.from(new Set(tx.flat())).sort()
     const tbl = (rows: [string, number][], title: string) => ({ kind: 'table' as const, title, columns: ['itemset', 'support', 'kept'], rows: rows.map(([s, v]) => [s, fmt(v, 2), v >= minSup ? 'yes' : 'no']) })
     const c1: [string, number][] = items.map(i => [i, sup([i])])
     let L: string[][] = items.filter(i => sup([i]) >= minSup).map(i => [i])
-    rec.f(() => ({ line: 1, note: `Count each single item. ${L.length} of ${items.length} reach support ${minSup}.`, vars: { N, '|L1|': L.length }, row: [1, c1.length, L.length], panels: [tbl(c1, 'Size-1 candidates')] }))
+    rec.f(() => ({ line: 1, note: `Count each single item. ${L.length} of ${items.length} reach support ${p.minSup}.`, vars: { N, '|L1|': L.length }, row: [1, c1.length, L.length], panels: [tbl(c1, 'Size-1 candidates')] }))
     const all: string[][] = [...L]
     let k = 2
     while (L.length) {
@@ -456,7 +457,7 @@ export const apriori: Algo = {
       for (let mask = 1; mask < (1 << s.length) - 1; mask++) {
         const A = s.filter((_, i) => mask & (1 << i)), B = s.filter((_, i) => !(mask & (1 << i)))
         const conf = ss / sup(A)
-        if (conf >= +p.minConf) rules.push([`${A.join(', ')} → ${B.join(', ')}`, fmt(ss, 2), fmt(conf, 2), fmt(conf / sup(B), 2)])
+        if (conf >= minConf) rules.push([`${A.join(', ')} → ${B.join(', ')}`, fmt(ss, 2), fmt(conf, 2), fmt(conf / sup(B), 2)])
       }
     }
     rules.sort((a, b) => +b[3] - +a[3])

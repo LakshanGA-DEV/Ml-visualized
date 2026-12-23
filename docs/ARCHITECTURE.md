@@ -5,7 +5,7 @@
 1. **Never freeze.** Every computation happens in a Web Worker. The UI only receives finished traces and replays them.
 2. **One engine, many topics.** An algorithm is a pure function that records frames. Renderers are generic.
 3. **Your data is first-class.** The same path runs presets and user input, so "solve my problem" is not a separate feature.
-4. **Honest numbers.** Benchmarks time the real code on the user's device. Tests check maths against closed forms.
+4. **Honest numbers.** Benchmarks time the real code on the user's device. Tests compare results with scikit-learn, SciPy and pandas.
 
 ## 2. Data flow for one run
 
@@ -16,6 +16,7 @@ user changes a slider
     replaces any queued one, so dragging a slider never builds a backlog of stale work
   → the request is posted to the worker and an 8 s watchdog starts
   → worker: registry.runAlgo()
+       specsFor()             fit eps, query and index sliders to the scale of the data
        sanitizeParams()       clamp numbers, reject unknown options
        algo.run(data, p, rec) records Frames through rec.f(() => frame)
        compactFrames()        rounds drawing coordinates so traces stay small
@@ -40,6 +41,12 @@ When settings change while you are looking at the final step, the new run opens 
 
 Frames are built lazily (`rec.f(() => ({ ... }))`), so benchmarks run the identical code path without paying for drawing data.
 
+### Data on any scale
+
+- `autoScaler` (`models.ts`) standardises features only when their mean or spread would upset gradient descent or a kernel. Weights are converted back, so plots and equations stay in the user's units. When it is active the first step says so.
+- A slider spec with `fit: 'x' | 'y' | 'radius' | 'index'` keeps its written range for the built-in examples and is recalculated for data on another scale. A value saved for the old scale falls back to the new default.
+- Two-class methods use `binaryLabels`: the highest class is positive, the rest negative, and its `note` tells the user when that merges classes. `logisticClassifier` switches to one-vs-rest for three or more.
+
 ## 4. Rendering
 
 - `Plane`: scatter, lines, paths, filled bands, rectangles, ellipses, arrows and decision regions, with nearest-point tooltips. Classes get both a colour and a shape (circle, square, triangle, diamond, cross), so identity never relies on colour alone.
@@ -59,12 +66,15 @@ The categorical palette was checked with a colour-vision-deficiency validator ag
 2. List the topic codes it teaches in `topics`; the first code is where the Problem Lab links.
 3. Record frames with `rec.f(() => ({ line, note, vars, row, panels }))`. Keep `row.length === columns.length`.
 4. Add presets (seeded generators) and a `complexity` block. Use `sizes: []` when a benchmark would be meaningless.
-5. `npm test`: the smoke test runs every preset, checks line numbers, row widths and that no number is NaN or infinite.
+5. If scikit-learn or SciPy has the same algorithm, add it to `tests/reference/generate.py` and `tests/reference.test.ts`.
+6. `npm run check`: the smoke test runs every preset, checks line numbers, row widths and that no number is NaN or infinite.
 
 ## 6. Performance and quality guards
 
 | Guard | Where |
 |---|---|
+| Same answers as scikit-learn, SciPy and pandas on shared data | `tests/reference.test.ts` |
+| Fixed bugs stay fixed | `tests/behaviour.test.ts` |
 | Every default trace < 500 KB and < 1 s to compute | `tests/robustness.test.ts` |
 | No crash, hang, NaN or ∞ on tiny, duplicate, one-class, huge-number or max-setting inputs | `tests/robustness.test.ts` |
 | Every page, every topic summary and every visualiser tab renders | `tests/render.test.tsx` |
@@ -75,8 +85,8 @@ The categorical palette was checked with a colour-vision-deficiency validator ag
 ## 7. Delivery workflow
 
 ```
-feature branch → PR → GitHub Actions (npm ci, npm test, npm run build)
-             → merge to main → same checks → upload dist → deploy to GitHub Pages
+feature branch → PR → GitHub Actions (npm ci, audit, lint, test, build)
+             → merge to main → same checks → is Pages on? → upload dist → deploy to GitHub Pages
 ```
 
 `vite.config.ts` uses `base: './'` and the router uses hash URLs, so the built site works under any Pages path.
@@ -85,6 +95,7 @@ feature branch → PR → GitHub Actions (npm ci, npm test, npm run build)
 
 - Visualisers favour small, readable inputs: up to 400 points, 600 values, 60 table rows.
 - Some advanced topics use simplified from-scratch versions (see README). The summaries give the real library syntax.
-- Progress lives in `localStorage`, so it is per browser and per device.
+- Progress lives in `localStorage`, so it is per browser and per device. Backup and restore move it by hand.
 - The main thread also loads the engine registry (for parameter and preset metadata), so engine code ships twice: once in the page chunk and once in the worker. Splitting metadata from run code would remove the duplicate.
-- No linter is configured yet; type checking (`tsc`) and tests are the current gates.
+- 22 of the 58 visualisers have a reference library check; the rest rely on the general tests.
+- The drawing pad needs a pointer. Pasting CSV is the keyboard route to the same data.

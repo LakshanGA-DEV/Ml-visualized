@@ -1,0 +1,13 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "react", "jsx-a11y", "oxc"],
+  "categories": { "correctness": "error" },
+  "rules": {
+    "jsx-a11y/prefer-tag-over-role": "off",
+    "jsx-a11y/no-noninteractive-element-interactions": "off",
+    "jsx-a11y/interactive-supports-focus": "off",
+    "react/set-state-in-effect": "off",
+    "unicorn/no-new-array": "off"
+  },
+  "ignorePatterns": ["dist"]
+}

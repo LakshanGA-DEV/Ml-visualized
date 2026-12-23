@@ -1,7 +1,7 @@
 import { linearish, wave } from '../datasets'
 import { extent, lstsq, mean, median, polyEval, polyRow, quantile, r2score, range, rng, sampleCurve } from '../math'
-import { buildTree, predictTree, type TreeNode } from '../models'
-import { fmt, pts2scene } from '../scene'
+import { autoScaler, buildTree, predictTree, SCALE_NOTE, type TreeNode } from '../models'
+import { fmt, plus, pts2scene } from '../scene'
 import type { Algo, PlanePanel, Pt, RunResult, TreeNode as VNode, XY } from '../types'
 
 const xs = (p: Pt[]) => p.map(q => q.x)
@@ -35,8 +35,11 @@ export const ols: Algo = {
   ],
   run(pts: Pt[], p, rec): RunResult {
     const n = pts.length, X = xs(pts), Y = ys(pts), e = extent(pts)
-    let w = 0, b = 0
+    // descend on z (x itself, or standardised x when its scale is large); w and b are always in original units
+    const sc = autoScaler(X.map(x => [x])), Z = X.map(x => sc.apply([x])[0])
+    let wz = 0, bz = 0, w = 0, b = 0
     const mse = () => mean(pts.map(q => (q.y - (w * q.x + b)) ** 2))
+    const mse0 = mse()
     const loss: XY[] = []
     const scene = (): PlanePanel => ({
       kind: 'plane', x: e.x, y: e.y, xLabel: 'x (feature)', yLabel: 'y (label)',
@@ -44,16 +47,17 @@ export const ols: Algo = {
       points: pts2scene(pts, () => ({ c: -1, tone: 'c0' })),
     })
     const lossPanel = (): PlanePanel => ({ kind: 'plane', title: 'Mean squared error', x: [0, +p.epochs], y: [0, Math.max(1, ...loss.map(l => l[1])) * 1.05], xLabel: 'epoch', yLabel: 'MSE', paths: [{ pts: loss.slice(), tone: 'accent', w: 2 }] })
-    rec.f(() => ({ line: 2, note: 'Start with a flat line through zero. The dashed segments are the errors.', vars: { w: 0, b: 0, MSE: fmt(mse()) }, panels: [scene()] }))
+    rec.f(() => ({ line: 2, note: `Start with a flat line through zero. The dashed segments are the errors.${sc.on ? SCALE_NOTE : ''}`, vars: { w: 0, b: 0, MSE: fmt(mse()) }, panels: [scene()] }))
     const E = +p.epochs, every = Math.max(1, Math.floor(E / 40))
     for (let ep = 0; ep < E; ep++) {
       let gw = 0, gb = 0
-      for (let i = 0; i < n; i++) { const err = Y[i] - (w * X[i] + b); gw += err * X[i]; gb += err }
+      for (let i = 0; i < n; i++) { const err = Y[i] - (wz * Z[i] + bz); gw += err * Z[i]; gb += err }
       gw *= -2 / n; gb *= -2 / n
-      w -= +p.lr * gw; b -= +p.lr * gb
+      wz -= +p.lr * gw; bz -= +p.lr * gb
+      ;[b, w] = sc.unscale([bz, wz])
       const m = mse()
       loss.push([ep + 1, m])
-      if (!Number.isFinite(m) || m > 1e8) {
+      if (!Number.isFinite(m) || m > 1e6 * (mse0 + 1)) {
         rec.f(() => ({ line: 7, note: 'The loss exploded. The learning rate is too large, so each step overshoots. Lower it and run again.', vars: { w: fmt(w), b: fmt(b) }, panels: [scene()] }))
         return { headline: 'Diverged: learning rate too high', metrics: { MSE: '∞' }, columns: ['epoch', 'w', 'b', 'MSE'] }
       }
@@ -68,7 +72,7 @@ export const ols: Algo = {
     const fe = extent(fitted.map((f, i) => ({ x: f, y: res[i] })))
     const r2 = r2score(Y, fitted)
     rec.f(() => ({ line: 9, note: 'Residuals vs fitted values should look like a structureless band around 0. A curve or a funnel means an assumption is broken.', vars: { R2: fmt(r2) }, panels: [{ kind: 'plane', title: 'Residuals vs fitted', x: fe.x, y: fe.y, xLabel: 'fitted ŷ', yLabel: 'residual', lines: [{ x1: fe.x[0], y1: 0, x2: fe.x[1], y2: 0, tone: 'muted', dash: true }], points: fitted.map((f, i) => ({ x: f, y: res[i], c: -1, tone: 'c1' as const })) }] }))
-    return { headline: `ŷ = ${fmt(w0)}·x + ${fmt(b0)}  (R² = ${fmt(r2)})`, metrics: { w: fmt(w0), b: fmt(b0), 'R²': fmt(r2), 'final MSE': fmt(mse()) }, columns: ['epoch', 'w', 'b', 'MSE'] }
+    return { headline: `ŷ = ${fmt(w0)}·x ${plus(b0)}  (R² = ${fmt(r2)})`, metrics: { w: fmt(w0), b: fmt(b0), 'R²': fmt(r2), 'final MSE': fmt(mse()) }, columns: ['epoch', 'w', 'b', 'MSE'] }
   },
   complexity: { time: 'O(epochs · n · d) for GD; O(n·d² + d³) closed form', space: 'O(n · d)', note: 'One epoch touches every sample once.', model: n => n, sizes: [1000, 2000, 4000, 8000, 16000], gen: (n, s) => linearish(n, s) },
 }
@@ -175,7 +179,7 @@ export const regpath: Algo = {
       w.forEach((v, j) => paths[j].push([Math.log10(a), v]))
       const snap = w.slice(), nz = snap.filter(v => Math.abs(v) > 1e-6).length, ps = paths.map(pp => pp.slice())
       rec.f(() => ({
-        line: 7, note: `alpha = ${fmt(a, 4)}: ${nz} non-zero coefficient(s). ${l1 > 0 && nz < d ? 'L1 sets weak features exactly to zero.' : 'L2 shrinks all coefficients smoothly but rarely to zero.'}`,
+        line: 7, note: `alpha = ${fmt(a, 4)}: ${nz} non-zero coefficient(s). ${l1 === 0 ? 'L2 shrinks all coefficients smoothly but rarely to zero.' : nz < d ? 'L1 sets weak features exactly to zero.' : 'The penalty is now too weak to remove any feature.'}`,
         vars: { alpha: fmt(a, 4), nonzero: nz, ...Object.fromEntries(snap.map((v, j) => [`w${j + 1}`, fmt(v)])) },
         row: [fmt(a, 4), nz, snap.map(v => fmt(v, 2)).join(', ')],
         panels: [
@@ -222,7 +226,7 @@ export const huber: Algo = {
       const ww = w.slice(), down = wt.filter(v => v < 0.99).length, ss = s
       rec.f(() => ({ line: 5, note: `Iteration ${it + 1}: ${down} point(s) down-weighted (red, smaller). The fit moves back toward the bulk of the data.`, vars: { it: it + 1, scale: fmt(ss), w: fmt(ww[1]), b: fmt(ww[0]) }, row: [it + 1, fmt(ww[1]), fmt(ww[0]), down], panels: [scene()] }))
     }
-    return { headline: `Huber: ŷ = ${fmt(w[1])}x + ${fmt(w[0])} vs OLS ${fmt(ols0[1])}x + ${fmt(ols0[0])}`, metrics: { 'Huber slope': fmt(w[1]), 'OLS slope': fmt(ols0[1]) }, columns: ['iteration', 'w', 'b', 'down-weighted'] }
+    return { headline: `Huber: ŷ = ${fmt(w[1])}·x ${plus(w[0])} vs OLS ${fmt(ols0[1])}·x ${plus(ols0[0])}`, metrics: { 'Huber slope': fmt(w[1]), 'OLS slope': fmt(ols0[1]) }, columns: ['iteration', 'w', 'b', 'down-weighted'] }
   },
   complexity: { time: 'O(iters · n · d²)', space: 'O(n · d)', note: 'Each iteration is a weighted least-squares solve.', model: n => n, sizes: [1000, 2000, 4000, 8000], gen: (n, s) => linearish(n, s, 1.2, 1, 0.8, 4) },
 }

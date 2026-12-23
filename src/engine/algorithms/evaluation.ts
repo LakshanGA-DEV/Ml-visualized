@@ -1,5 +1,5 @@
 import { blobs, linearish, moons, twoClassOverlap } from '../datasets'
-import { argmax, dist2, extent, lstsq, mean, r2score, range, rng } from '../math'
+import { argmax, dist2, extent, lstsq, mean, r2score, range, regionGrid, rng } from '../math'
 import { binaryLabels, knnPredict, logisticFit, logisticProba, toXY } from '../models'
 import { classLegend, fmt, pts2scene } from '../scene'
 import type { Algo, Pt, XY } from '../types'
@@ -52,13 +52,13 @@ export const confusion: Algo = {
     'F1 = 2 * P * R / (P + R)',
   ],
   run(pts: Pt[], p, rec) {
-    const X = toXY(pts), y = binaryLabels(pts).y, e = extent(pts), thr = +p.thr
+    const X = toXY(pts), { y, note: classNote } = binaryLabels(pts), e = extent(pts), thr = +p.thr
     const w = logisticFit(X, y, { epochs: 300 }), pr = X.map(x => logisticProba(w, x))
     const yp = pr.map(v => (v >= thr ? 1 : 0))
     let TP = 0, FP = 0, FN = 0, TN = 0
     const cm = (): (number | null)[][] => [[TN, FP], [FN, TP]]
     const heat = () => ({ kind: 'heat' as const, title: 'Confusion matrix (rows: actual, cols: predicted)', rows: ['actual 0', 'actual 1'], cols: ['pred 0', 'pred 1'], values: cm(), scale: 'seq' as const, fmt: 0, texts: [[`TN ${TN}`, `FP ${FP}`], [`FN ${FN}`, `TP ${TP}`]] })
-    rec.f(() => ({ line: 2, note: `Threshold ${thr}: points in the gold region are predicted positive.`, panels: [{ kind: 'plane', x: e.x, y: e.y, legend: classLegend(2), region: { ...regionGrid2(e.x, e.y, (a, b) => (logisticProba(w, [a, b]) >= thr ? 1 : 0)), o: 0.15 }, points: pts2scene(pts) }] }))
+    rec.f(() => ({ line: 2, note: `Threshold ${thr}: points in the orange region are predicted positive.${classNote}`, panels: [{ kind: 'plane', x: e.x, y: e.y, legend: classLegend(2), region: { ...regionGrid(e.x, e.y, (a, b) => (logisticProba(w, [a, b]) >= thr ? 1 : 0)), o: 0.15 }, points: pts2scene(pts, (_, i) => ({ c: y[i] })) }] }))
     y.forEach((t, i) => {
       if (t && yp[i]) TP++; else if (!t && yp[i]) FP++; else if (t && !yp[i]) FN++; else TN++
       const kind = t && yp[i] ? 'TP' : !t && yp[i] ? 'FP' : t ? 'FN' : 'TN'
@@ -71,11 +71,6 @@ export const confusion: Algo = {
     return { headline: `P ${fmt(P)} · R ${fmt(R)} · F1 ${fmt(F1)} at threshold ${thr}`, metrics: { TP, FP, FN, TN, precision: fmt(P), recall: fmt(R), F1: fmt(F1) }, columns: ['metric', 'value'] }
   },
   complexity: { time: 'O(n)', space: 'O(1)', note: 'Four counters.', model: n => n, sizes: [], gen: () => null },
-}
-function regionGrid2(x: XY, y: XY, fn: (a: number, b: number) => number) {
-  const nx = 36, ny = 26, cells: number[] = []
-  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) cells.push(fn(x[0] + ((i + 0.5) / nx) * (x[1] - x[0]), y[0] + ((j + 0.5) / ny) * (y[1] - y[0])))
-  return { nx, ny, cells }
 }
 
 // ============ ROC and PR curves ============
@@ -94,7 +89,7 @@ export const roc: Algo = {
     'AUC = area under ROC (trapezoids)       # P(random pos ranked above random neg)',
   ],
   run(pts: Pt[], _p, rec) {
-    const X = toXY(pts), { y, ok } = binaryLabels(pts)
+    const X = toXY(pts), { y, ok, note: classNote } = binaryLabels(pts)
     if (!ok) {
       rec.f(() => ({ line: 1, note: 'ROC needs both positive and negative examples. Add points of a second class.', panels: [{ kind: 'plane', ...extent(pts), points: pts2scene(pts) }] }))
       return { headline: 'Need two classes for a ROC curve' }
@@ -108,10 +103,15 @@ export const roc: Algo = {
       { kind: 'plane' as const, title: 'ROC curve', x: [0, 1] as XY, y: [0, 1] as XY, xLabel: 'false positive rate', yLabel: 'true positive rate', paths: [{ pts: [[0, 0], [1, 1]] as XY[], tone: 'muted' as const, dash: true, w: 1 }, { pts: rocPts.slice(), tone: 'accent' as const, w: 2.5 }], points: [{ x: rocPts[rocPts.length - 1][0], y: rocPts[rocPts.length - 1][1], c: -1, tone: 'accent' as const, r: 5 }] },
       { kind: 'plane' as const, title: 'Precision-recall curve', x: [0, 1] as XY, y: [0, 1.02] as XY, xLabel: 'recall', yLabel: 'precision', paths: [{ pts: [[0, P / y.length], [1, P / y.length]] as XY[], tone: 'muted' as const, dash: true, w: 1 }, { pts: prPts.slice(), tone: 'cyan' as const, w: 2.5 }] },
     ]
-    order.forEach((i, k) => {
-      if (y[i]) TP++; else FP++
+    rec.f(() => ({ line: 1, note: `Score every point with a logistic model, then sweep the threshold from high to low.${classNote}`, panels: panels() }))
+    // points with the same score cross the threshold together, otherwise their order would change the AUC
+    const groups: number[][] = []
+    for (const i of order) { const g = groups[groups.length - 1]; if (g && Math.abs(s[g[0]] - s[i]) < 1e-9) g.push(i); else groups.push([i]) }
+    groups.forEach((grp, k) => {
+      const i = grp[0], up = grp.filter(j => y[j]).length, right = grp.length - up
+      TP += up; FP += right
       rocPts.push([FP / N, TP / P]); prPts.push([TP / P, TP / (TP + FP)])
-      if (k < 25 || k % 4 === 0 || k === order.length - 1) rec.f(() => ({ line: 3, note: `Threshold ${fmt(s[i], 3)}: a ${y[i] ? 'positive (step up)' : 'negative (step right)'} crosses it. TPR ${fmt(TP / P)}, FPR ${fmt(FP / N)}.`, vars: { threshold: fmt(s[i], 3), TP, FP, TPR: fmt(TP / P), FPR: fmt(FP / N) }, panels: panels() }))
+      if (k < 25 || k % 4 === 0 || k === groups.length - 1) rec.f(() => ({ line: 3, note: `Threshold ${fmt(s[i], 3)}: ${grp.length === 1 ? `a ${up ? 'positive (step up)' : 'negative (step right)'} crosses it` : `${grp.length} points share this score and cross together (${up} up, ${right} right)`}. TPR ${fmt(TP / P)}, FPR ${fmt(FP / N)}.`, vars: { threshold: fmt(s[i], 3), TP, FP, TPR: fmt(TP / P), FPR: fmt(FP / N) }, panels: panels() }))
     })
     let auc = 0
     for (let k = 1; k < rocPts.length; k++) auc += ((rocPts[k][0] - rocPts[k - 1][0]) * (rocPts[k][1] + rocPts[k - 1][1])) / 2
@@ -146,7 +146,7 @@ export const lcurve: Algo = {
       const ts = mean(sub.map(q => (knnPredict(sub, q.x, q.y, kk) === q.label ? 1 : 0))), vs = mean(va.map(q => (knnPredict(sub, q.x, q.y, kk) === q.label ? 1 : 0)))
       tc.push([m, ts]); vc.push([m, vs])
       const a = tc.slice(), b = vc.slice()
-      rec.f(() => ({ line: 4, note: `${m} training rows: train ${fmt(ts, 3)}, validation ${fmt(vs, 3)}, gap ${fmt(ts - vs, 3)}.`, vars: { size: m, train: fmt(ts, 3), val: fmt(vs, 3) }, row: [m, fmt(ts, 3), fmt(vs, 3), fmt(ts - vs, 3)], panels: [{ kind: 'plane', title: 'Learning curve', x: [0, tr.length], y: [0.4, 1.02], xLabel: 'training examples', yLabel: 'accuracy', legend: [{ tone: 'c0', label: 'train' }, { tone: 'c1', label: 'validation' }], paths: [{ pts: a, tone: 'c0', w: 2 }, { pts: b, tone: 'c1', w: 2 }], points: [...a.map(([x, v]) => ({ x, y: v, c: 0, r: 3 })), ...b.map(([x, v]) => ({ x, y: v, c: 1, r: 3 }))] }] }))
+      rec.f(() => ({ line: 4, note: `${m} training rows: train ${fmt(ts, 3)}, validation ${fmt(vs, 3)}, gap ${fmt(ts - vs, 3)}.`, vars: { size: m, train: fmt(ts, 3), val: fmt(vs, 3) }, row: [m, fmt(ts, 3), fmt(vs, 3), fmt(ts - vs, 3)], panels: [{ kind: 'plane', title: 'Learning curve', x: [0, tr.length], y: [Math.min(0.4, ...b.map(q => q[1] - 0.05)), 1.02], xLabel: 'training examples', yLabel: 'accuracy', legend: [{ tone: 'c0', label: 'train' }, { tone: 'c1', label: 'validation' }], paths: [{ pts: a, tone: 'c0', w: 2 }, { pts: b, tone: 'c1', w: 2 }], points: [...a.map(([x, v]) => ({ x, y: v, c: 0, r: 3 })), ...b.map(([x, v]) => ({ x, y: v, c: 1, r: 3 }))] }] }))
     }
     const gap = tc[9][1] - vc[9][1]
     rec.f(() => ({ line: 5, note: gap > 0.08 ? `A gap of ${fmt(gap, 3)} remains: the model overfits, so more data or a simpler model (higher k) would help.` : `Curves meet (gap ${fmt(gap, 3)}). More data will not help much; a richer model might.`, panels: [] }))
@@ -173,11 +173,12 @@ export const permimp: Algo = {
   ],
   run(_d, p, rec) {
     const g = rng(+p.seed), n = 200, beta = [2, -1.5, 0.5, 0, 0]
-    const X = range(n).map(() => range(5).map(() => g.normal())), y = X.map(x => (x.reduce((s, v, j) => s + v * beta[j], 0) + g.normal() * 0.5 > 0 ? 1 : 0))
-    const w = logisticFit(X, y, { epochs: 300 })
+    const draw = () => { const X = range(n).map(() => range(5).map(() => g.normal())); return { X, y: X.map(x => (x.reduce((s, v, j) => s + v * beta[j], 0) + g.normal() * 0.5 > 0 ? 1 : 0)) } }
+    const train = draw(), { X, y } = draw() // importance is measured on rows the model never saw
+    const w = logisticFit(train.X, train.y, { epochs: 300 })
     const score = (M: number[][]) => mean(M.map((x, i) => ((logisticProba(w, x) >= 0.5 ? 1 : 0) === y[i] ? 1 : 0)))
     const base = score(X)
-    rec.f(() => ({ line: 1, note: `Baseline accuracy ${fmt(base, 3)}. True weights are [${beta.join(', ')}].`, vars: { base: fmt(base, 3) }, panels: [] }))
+    rec.f(() => ({ line: 1, note: `Baseline accuracy on ${n} validation rows: ${fmt(base, 3)}. True weights are [${beta.join(', ')}].`, vars: { base: fmt(base, 3) }, panels: [] }))
     const imp: number[] = []
     for (let j = 0; j < 5; j++) {
       let drop = 0

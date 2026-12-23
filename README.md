@@ -8,11 +8,13 @@ Step through 85 machine-learning topics the way Python Tutor steps through code.
 - **Read the summary**: intuition → why it exists → how it works → example → maths → Python syntax → what to watch out for → a practice task.
 - **See the complexity**: Big-O time and space, plus a live benchmark that times the real algorithm in your browser and compares it with the theoretical curve.
 - **Solve your own problem**: click points onto a canvas or paste CSV, tables, baskets, ratings or a grid world. The same algorithm then solves *your* data step by step.
-- **Share and export**: copy a link that reopens a visualiser with the same settings, and download any step table as CSV.
+- **Share and export**: copy a link that reopens a visualiser with the same settings and the same sample, and download any step table as CSV.
 
-The home screen is a chess board. The 8 modules are the 8 files (a–h), and each topic is a square. Squares fill in as you complete the 4-step finish-a-topic checklist, and a ♞ marks where you left off.
+The home screen is a chess board. The 8 modules are the 8 files (a–h), and each topic is a square. Squares fill in as you complete the 4-step finish-a-topic checklist, and a ♞ marks where you left off. Progress is saved in your browser, and you can back it up to a file and restore it somewhere else.
 
 The **Problem Lab** reads the shape of pasted numbers (one column, x/y, or x/y/class). It suggests the kinds of problem the data fits, then opens the right visualiser with your data loaded.
+
+Your data can be on any scale. Exam marks out of 100 or prices in thousands are standardised where the algorithm needs it (and the page says so), and sliders such as DBSCAN's `eps` or a query point move to fit your numbers.
 
 ## Coverage
 
@@ -21,7 +23,15 @@ The **Problem Lab** reads the shape of pasted numbers (one column, x/y, or x/y/c
 | Topics with a summary | 85 / 85 (M001–M085) |
 | Step-by-step visualisers | 58, covering all 85 topics (some visualisers serve several related topics) |
 | Visualisers with a scaling benchmark | 28 |
-| Automated tests | 264: algorithm correctness, every preset of every visualiser, edge cases (tiny data, duplicates, one class, huge numbers, max settings), performance budgets, every page rendering, content integrity, parsers |
+| Automated tests | 308: reference checks against scikit-learn, SciPy and pandas, every preset of every visualiser, edge cases (tiny data, duplicates, one class, huge numbers, max settings), performance budgets, every page rendering, content integrity, parsers |
+
+### How the numbers are checked
+
+`tests/reference/generate.py` builds small datasets and saves what scikit-learn, SciPy and pandas answer. The test suite then runs the visualisers on the same data and compares: OLS, regression trees, gradient boosting, KNN, Gaussian and multinomial naive Bayes, decision trees, logistic regression, AdaBoost, SVM, ROC-AUC, k-means, silhouette, DBSCAN, all four linkages, PCA, Apriori, IQR fences, `describe()`, KNN imputation and NDCG.
+
+That is 22 of the 58 visualisers. The others are covered by the general tests, not by a reference library.
+
+### Simplified versions
 
 Some topics are taught with **simplified from-scratch versions**, not the real libraries:
 
@@ -36,13 +46,13 @@ Each summary gives the real library syntax.
 | Layer | Choice | Why |
 |---|---|---|
 | Build | Vite 8 + TypeScript 7 | Fast dev server, typed code, static output |
-| UI | React 18 + React Router (hash routes) | Component model; hash routes work on GitHub Pages without server config |
+| UI | React 19 + React Router 7 (hash routes) | Component model; hash routes work on GitHub Pages without server config |
 | Engine | Plain TypeScript in **Web Workers** | Algorithms never block the UI; a watchdog kills and restarts runs that take more than 8 s; benchmarks get their own worker |
 | Drawing | Hand-written SVG + `d3-scale` | Full control over the scene; no heavy chart library |
 | Maths | KaTeX | Proper formula rendering |
 | State | Zustand + `localStorage` | Progress, settings and your data are saved in the browser |
-| Tests | Vitest | Runs the same engine code the browser runs |
-| CI/CD | GitHub Actions → GitHub Pages | Every push to `main` is tested, built and deployed |
+| Tests and lint | Vitest + Oxlint | Tests run the same engine code the browser runs |
+| CI/CD | GitHub Actions → GitHub Pages | Every push to `main` is audited, linted, tested and built, then deployed if Pages is switched on |
 
 ## Architecture
 
@@ -70,11 +80,20 @@ More detail, including the data flow, how a run stays responsive, and how to add
 ```bash
 npm install
 npm run dev        # http://localhost:5173
-npm test           # 264 tests
+npm test           # 308 tests
+npm run lint       # static checks
 npm run build      # typecheck + production build into dist/
+npm run check      # lint, tests and build in one go
 ```
 
 Requires Node 20.19+ (22 recommended).
+
+## Put it online
+
+1. Open **Settings → Pages** in the GitHub repository and set **Source** to **GitHub Actions**.
+2. Run the *Test, build and deploy* workflow again (or push to `main`).
+
+Until Pages is switched on, the workflow still runs every check and skips only the deploy step. The site is static: no server, database or API keys.
 
 ## Project layout
 
@@ -84,16 +103,17 @@ src/
     types.ts         Frame, Panel, Trace, Algo contracts
     math.ts          seeded RNG, linear algebra helpers
     datasets.ts      seeded synthetic datasets
-    models.ts        shared learners (logistic, CART trees, KNN)
+    models.ts        shared learners (logistic, CART trees, KNN) and feature scaling
     algorithms/      58 tracers grouped by module
-    registry.ts      list of visualisers, runAlgo, benchAlgo, param sanitising
+    registry.ts      list of visualisers, runAlgo, benchAlgo, settings that fit the data
   worker/            Web Worker + Promise client with timeouts
   viz/               SVG renderers for each panel kind
   player/            playback, code, variables and step-table panels
   components/        data editor, point pad, parsers
   content/topics.ts  the 85 topic summaries
   pages/             Board, TopicPage, Lab
-tests/               engine, content and parser tests
+tests/               engine, behaviour, reference, render, content and parser tests
+  reference/         answers from scikit-learn, SciPy and pandas, and the script that makes them
 ```
 
 ## License

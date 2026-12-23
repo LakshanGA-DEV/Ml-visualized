@@ -6,7 +6,8 @@ import * as evl from './algorithms/evaluation'
 import * as fnd from './algorithms/foundations'
 import * as reg from './algorithms/regression'
 import * as uns from './algorithms/unsupervised'
-import type { Algo, AnyData, Frame, Params, Trace } from './types'
+import { extent } from './math'
+import type { Algo, AnyData, Frame, ParamSpec, Params, Pt, Trace } from './types'
 import { Rec } from './types'
 
 const isAlgo = (v: unknown): v is Algo => !!v && typeof v === 'object' && 'run' in (v as object) && 'code' in (v as object)
@@ -23,14 +24,43 @@ export function defaultParams(a: Algo): Params {
   return Object.fromEntries(a.params.map(p => [p.key, p.default]))
 }
 
+const tidy = (v: number) => +v.toPrecision(12)
+/** Slider step giving 50 to 500 stops over a span: a power of ten. */
+const niceStep = (span: number) => 10 ** Math.floor(Math.log10(span / 50))
+
+/**
+ * Settings for this data. Sliders marked `fit` cover the default examples; when your data lives on another
+ * scale (exam marks, prices), their range moves with it, so eps or a query point stays usable.
+ */
+export function specsFor(a: Algo, data: AnyData | undefined): ParamSpec[] {
+  if (!a.params.some(s => s.type === 'range' && s.fit) || !Array.isArray(data) || !data.length) return a.params
+  const pts = data as Pt[], e = extent(pts, 0)
+  const diag = Math.hypot(e.x[1] - e.x[0], e.y[1] - e.y[0])
+  return a.params.map(s => {
+    if (s.type !== 'range' || !s.fit) return s
+    if (s.fit === 'index') return { ...s, max: pts.length - 1 }
+    if (s.fit === 'radius') {
+      if (diag < 1e-9 || (diag >= 3 && diag <= 20)) return s
+      const step = niceStep((s.max * diag) / 7), at = (v: number) => tidy(Math.max(1, Math.round((v * diag) / 7 / step)) * step)
+      return { ...s, min: at(s.min), max: at(s.max), default: at(s.default), step: tidy(step) }
+    }
+    const [lo, hi] = e[s.fit], span = hi - lo
+    if (span < 1e-9 || (lo >= s.min && hi <= s.max && span > 1)) return s
+    const step = niceStep(span), at = (v: number) => tidy(Math.round(v / step) * step)
+    return { ...s, min: at(lo - span * 0.1), max: at(hi + span * 0.1), default: at((lo + hi) / 2), step: tidy(step) }
+  })
+}
+
 /** Clamp numbers into range and fall back to defaults so bad input can never crash a run. */
-export function sanitizeParams(a: Algo, p: Params): Params {
+export function sanitizeParams(a: Algo, p: Params, data?: AnyData): Params {
   const out: Params = {}
-  for (const s of a.params) {
+  const specs = specsFor(a, data)
+  for (const [k, s] of specs.entries()) {
     const v = p[s.key]
     if (s.type === 'range') {
       const n = Number(v)
-      out[s.key] = Number.isFinite(n) ? Math.min(s.max, Math.max(s.min, n)) : s.default
+      const moved = s !== a.params[k] && (n < s.min || n > s.max) // value chosen for data on another scale
+      out[s.key] = Number.isFinite(n) && !moved ? Math.min(s.max, Math.max(s.min, n)) : s.default
     } else if (s.type === 'select') {
       out[s.key] = s.options.some(o => o.value === v) ? (v as string) : s.default
     } else out[s.key] = typeof v === 'string' ? v.slice(0, 400) : s.default
@@ -60,7 +90,7 @@ export function runAlgo(id: string, data: AnyData | undefined, params: Params, r
   const d = data ?? a.presets[0]?.make(seed) ?? null
   const rec = new Rec(record)
   const t0 = performance.now()
-  const res = a.run(d, sanitizeParams(a, params), rec)
+  const res = a.run(d, sanitizeParams(a, params, d), rec)
   const ms = performance.now() - t0
   if (record) compactFrames(rec.frames)
   return { ...res, algoId: id, code: a.code, frames: rec.frames, truncated: rec.truncated, ms }
@@ -73,11 +103,12 @@ export function benchAlgo(id: string, params: Params, onPoint: (n: number, ms: n
   const start = performance.now()
   for (const n of a.complexity.sizes) {
     const data = a.complexity.gen(n, 1)
+    const input = data ?? a.presets[0]?.make(1), p = sanitizeParams(a, params, input)
     const times: number[] = []
     for (let k = 0; k < 3; k++) {
       const rec = new Rec(false)
       const t0 = performance.now()
-      a.run(data ?? a.presets[0]?.make(1), sanitizeParams(a, params), rec)
+      a.run(input, p, rec)
       times.push(performance.now() - t0)
     }
     times.sort((x, y) => x - y)

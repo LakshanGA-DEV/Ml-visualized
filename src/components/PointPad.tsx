@@ -1,17 +1,20 @@
 // Click to place points. Uses the same look as the visualiser so what you draw is what runs.
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { extent } from '../engine/math'
 import type { Pt, XY } from '../engine/types'
 import Plane from '../viz/Plane'
 
 const ML = 46, MR = 12, MT = 10, MB = 36
 
+const fit = (pts: Pt[]) => (pts.length >= 2 ? extent(pts, 0.2) : { x: [-5, 5] as XY, y: [-5, 5] as XY })
+
 export default function PointPad({ pts, labeled, onChange }: { pts: Pt[]; labeled: boolean; onChange: (p: Pt[]) => void }) {
   const [cls, setCls] = useState(0)
-  const dom = useMemo(() => {
-    const e = pts.length >= 2 ? extent(pts, 0.2) : { x: [-5, 5] as XY, y: [-5, 5] as XY }
-    return { x: [Math.min(e.x[0], -1), Math.max(e.x[1], 1)] as XY, y: [Math.min(e.y[0], -1), Math.max(e.y[1], 1)] as XY }
-  }, [pts.length === 0]) // freeze the frame while drawing so points don't jump
+  // The frame stays still while you draw, and only refits when pasted points fall outside it.
+  const [frame, setFrame] = useState(() => fit(pts))
+  const inside = pts.every(p => p.x >= frame.x[0] && p.x <= frame.x[1] && p.y >= frame.y[0] && p.y <= frame.y[1])
+  const dom = inside ? frame : fit(pts)
+  if (!inside) setFrame(dom)
 
   const add = (e: React.MouseEvent<HTMLDivElement>) => {
     const svg = e.currentTarget.querySelector('svg')
@@ -23,7 +26,8 @@ export default function PointPad({ pts, labeled, onChange }: { pts: Pt[]; labele
     const x = dom.x[0] + ((sx - ML) / (W - ML - MR)) * (dom.x[1] - dom.x[0])
     const y = dom.y[1] - ((sy - MT) / (H - MT - MB)) * (dom.y[1] - dom.y[0])
     if (pts.length >= 400) return
-    onChange([...pts, { x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100, label: labeled ? cls : undefined }])
+    const round = (v: number, d: XY) => { const u = 10 ** Math.floor(Math.log10((d[1] - d[0]) / 500)); return +(Math.round(v / u) * u).toPrecision(8) }
+    onChange([...pts, { x: round(x, dom.x), y: round(y, dom.y), label: labeled ? cls : undefined }])
   }
 
   return (
@@ -37,7 +41,8 @@ export default function PointPad({ pts, labeled, onChange }: { pts: Pt[]; labele
           ))}
         </div>
       )}
-      <div className="pad panel" onClick={add} role="application" aria-label="Click to add a point">
+      {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- pasting CSV is the keyboard route to the same data */}
+      <div className="pad panel" onClick={add} role="application" aria-label="Click to add a point. With a keyboard, paste CSV instead.">
         <Plane p={{ kind: 'plane', x: dom.x, y: dom.y, points: pts.map(q => ({ x: q.x, y: q.y, c: labeled ? q.label ?? 0 : -1, tone: labeled ? undefined : 'c0' })) }} />
       </div>
       <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>

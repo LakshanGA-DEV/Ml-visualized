@@ -35,9 +35,10 @@ export type PlayerState = ReturnType<typeof usePlayer>
 export function usePlayerKeys(pl: PlayerState, count: number) {
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return // leave browser shortcuts such as Cmd+← or Alt+← alone
       const t = e.target as HTMLElement
-      if (t.closest('input, textarea, select, [contenteditable]')) return
-      if (e.key === ' ' && !t.closest('button')) { e.preventDefault(); pl.toggle() }
+      if (t.closest('input, textarea, select, [contenteditable], [role=tab]')) return
+      if (e.key === ' ' && !t.closest('button, a, tr')) { e.preventDefault(); pl.toggle() }
       else if (e.key === 'ArrowRight') { e.preventDefault(); pl.step(1) }
       else if (e.key === 'ArrowLeft') { e.preventDefault(); pl.step(-1) }
       else if (e.key === 'Home') { e.preventDefault(); pl.jump(0) }
@@ -60,7 +61,7 @@ export function PlayerBar({ pl, count }: { pl: PlayerState; count: number }) {
       <span className="count">step {pl.i + 1} / {count}</span>
       <label className="sr-only" htmlFor="speed">Speed</label>
       <select id="speed" value={pl.speed} onChange={e => pl.setSpeed(+e.target.value)} aria-label="Speed">
-        {[0.5, 1, 2, 4, 8, 16].map(s => <option key={s} value={s}>{s}× / s</option>)}
+        {[0.5, 1, 2, 4, 8, 16].map(s => <option key={s} value={s}>{s} steps/s</option>)}
       </select>
       <span className="kbd-hint"><kbd>Space</kbd> play or pause, <kbd>←</kbd> <kbd>→</kbd> step, <kbd>Home</kbd> <kbd>End</kbd> jump</span>
     </div>
@@ -138,7 +139,7 @@ export function StepTable({ trace, i, onJump }: { trace: Trace; i: number; onJum
           <thead><tr>{trace.columns.map(c => <th key={c}>{c}</th>)}</tr></thead>
           <tbody>
             {visible.map((r, n) => (
-              <tr key={r.k} className={`click${n === visible.length - 1 ? ' hi' : ''}`} onClick={() => onJump(r.k)}>
+              <tr key={r.k} className={`click${n === visible.length - 1 ? ' hi' : ''}`} tabIndex={0} aria-label={`Row ${n + 1}, jump to step ${r.k + 1}`} onClick={() => onJump(r.k)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onJump(r.k) } }}>
                 {r.f.row!.map((v, j) => <td key={j}>{String(v)}</td>)}
               </tr>
             ))}

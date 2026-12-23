@@ -1,13 +1,39 @@
 // Plain (non-tracing) learners shared by several tracers.
-import { argmax, dist2, sigmoid } from './math'
+import { argmax, dist2, mean, sigmoid, std } from './math'
 import type { Pt } from './types'
 import type { Rng } from './math'
 
+// ---------- feature scaling ----------
+export interface Scaler {
+  /** false when the features were already on a friendly scale and nothing was changed */
+  on: boolean
+  apply: (x: number[]) => number[]
+  /** turn [bias, w1, w2, ...] learned on scaled features into weights for the original units */
+  unscale: (w: number[]) => number[]
+}
+/**
+ * Gradient descent and kernels break on raw exam marks or incomes, so standardise such features first.
+ * Features that are already small and roughly centred are left alone, which keeps the numbers easy to follow.
+ */
+export function autoScaler(X: number[][]): Scaler {
+  const cols = (X[0] ?? []).map((_, j) => X.map(row => row[j]))
+  const mu = cols.map(mean), sd = cols.map(c => { const s = std(c); return s > 1e-12 ? s : 1 })
+  const on = cols.some((c, j) => Math.abs(mu[j]) > 6 || sd[j] > 8 || (sd[j] < 0.1 && std(c) > 1e-12))
+  if (!on) return { on, apply: x => x, unscale: w => w }
+  return {
+    on,
+    apply: x => x.map((v, j) => (v - mu[j]) / sd[j]),
+    unscale: w => [w[0] - mu.reduce((s, m, j) => s + (w[j + 1] * m) / sd[j], 0), ...sd.map((s, j) => w[j + 1] / s)],
+  }
+}
+export const SCALE_NOTE = ' These features are on a large or uneven scale, so they are standardised first (see M019); results are shown in the original units.'
+
 // ---------- logistic regression ----------
-export interface LogOpts { lr?: number; epochs?: number; l2?: number; weights?: number[] }
-/** Batch gradient descent; returns [bias, w1, w2, ...]. */
-export function logisticFit(X: number[][], y: number[], o: LogOpts = {}): number[] {
-  const { lr = 0.3, epochs = 300, l2 = 0, weights } = o
+interface LogOpts { lr?: number; epochs?: number; weights?: number[] }
+/** Batch gradient descent; returns [bias, w1, w2, ...] in the units of X. */
+export function logisticFit(X0: number[][], y: number[], o: LogOpts = {}): number[] {
+  const { lr = 0.3, epochs = 300, weights } = o
+  const sc = autoScaler(X0), X = sc.on ? X0.map(sc.apply) : X0
   const d = X[0]?.length ?? 0
   const w = new Array(d + 1).fill(0)
   const sw = weights ? weights.reduce((a, b) => a + b, 0) : X.length
@@ -19,11 +45,18 @@ export function logisticFit(X: number[][], y: number[], o: LogOpts = {}): number
       g[0] += err
       for (let j = 0; j < d; j++) g[j + 1] += err * X[i][j]
     }
-    for (let j = 0; j <= d; j++) w[j] -= lr * (g[j] / sw + (j > 0 ? l2 * w[j] : 0))
+    for (let j = 0; j <= d; j++) w[j] -= (lr * g[j]) / sw
   }
-  return w
+  return sc.unscale(w)
 }
 export const logisticProba = (w: number[], x: number[]) => sigmoid(w[0] + x.reduce((s, v, j) => s + v * w[j + 1], 0))
+
+/** Logistic classifier for any number of classes: one model for two classes, one-vs-rest for more. */
+export function logisticClassifier(X: number[][], y: number[], nClasses: number, o: LogOpts = {}): (x: number[]) => number {
+  if (nClasses <= 2) { const w = logisticFit(X, y, o); return x => (logisticProba(w, x) >= 0.5 ? 1 : 0) }
+  const W = Array.from({ length: nClasses }, (_, c) => logisticFit(X, y.map(v => (v === c ? 1 : 0)), o))
+  return x => argmax(W.map(w => logisticProba(w, x)))
+}
 
 // ---------- k nearest neighbours ----------
 export function knnPredict(train: Pt[], x: number, y: number, k: number): number {
@@ -36,7 +69,7 @@ export function knnPredict(train: Pt[], x: number, y: number, k: number): number
 }
 
 // ---------- CART trees ----------
-export type Criterion = 'gini' | 'entropy' | 'mse'
+type Criterion = 'gini' | 'entropy' | 'mse'
 export interface TreeNode {
   id: string
   depth: number
@@ -52,7 +85,7 @@ export interface TreeNode {
 }
 export interface TreeOpts { maxDepth: number; minLeaf?: number; criterion: Criterion; nClasses?: number; weights?: number[]; maxFeatures?: number; rng?: Rng }
 
-export function impurity(y: number[], idx: number[], crit: Criterion, nClasses = 2, w?: number[]): number {
+function impurity(y: number[], idx: number[], crit: Criterion, nClasses = 2, w?: number[]): number {
   if (!idx.length) return 0
   if (crit === 'mse') {
     let s = 0, ws = 0
@@ -69,7 +102,7 @@ export function impurity(y: number[], idx: number[], crit: Criterion, nClasses =
   return -cnt.reduce((s, c) => (c > 0 ? s + (c / tot) * Math.log2(c / tot) : s), 0)
 }
 
-export function leafValue(y: number[], idx: number[], crit: Criterion, nClasses = 2, w?: number[]) {
+function leafValue(y: number[], idx: number[], crit: Criterion, nClasses = 2, w?: number[]) {
   if (crit === 'mse') {
     let s = 0, ws = 0
     for (const i of idx) { const wi = w ? w[i] : 1; s += y[i] * wi; ws += wi }
@@ -80,11 +113,14 @@ export function leafValue(y: number[], idx: number[], crit: Criterion, nClasses 
   return { value: argmax(dist), dist }
 }
 
-export interface Split { feat: number; thr: number; gain: number; left: number[]; right: number[]; impL: number; impR: number }
+interface Split { feat: number; thr: number; gain: number; left: number[]; right: number[]; impL: number; impR: number }
 
-export function bestSplit(X: number[][], y: number[], idx: number[], o: TreeOpts, feats?: number[]): Split | null {
+function bestSplit(X: number[][], y: number[], idx: number[], o: TreeOpts, feats?: number[]): Split | null {
   const minLeaf = o.minLeaf ?? 1
   const parent = impurity(y, idx, o.criterion, o.nClasses, o.weights)
+  // children count by total sample weight, not by head count, or boosting would ignore its own weights
+  const mass = (ids: number[]) => (o.weights ? ids.reduce((s, i) => s + (o.weights as number[])[i], 0) : ids.length)
+  const total = mass(idx)
   const d = X[0].length
   const featList = feats ?? Array.from({ length: d }, (_, j) => j)
   let best: Split | null = null
@@ -97,7 +133,7 @@ export function bestSplit(X: number[][], y: number[], idx: number[], o: TreeOpts
       if (left.length < minLeaf || right.length < minLeaf) continue
       const impL = impurity(y, left, o.criterion, o.nClasses, o.weights)
       const impR = impurity(y, right, o.criterion, o.nClasses, o.weights)
-      const gain = parent - (left.length * impL + right.length * impR) / idx.length
+      const gain = parent - (mass(left) * impL + mass(right) * impR) / total
       if (!best || gain > best.gain + 1e-12) best = { feat: f, thr, gain, left, right, impL, impR }
     }
   }
@@ -126,12 +162,12 @@ export function predictTree(node: TreeNode, x: number[]): number {
 }
 
 export const toXY = (pts: Pt[]) => pts.map(p => [p.x, p.y])
-/** Binary targets from any labels: the largest class becomes 1, everything else 0. */
-export function binaryLabels(pts: Pt[]): { y: number[]; ok: boolean } {
+/** Binary targets from any labels: the largest class becomes 1, everything else 0. `note` says so when it matters. */
+export function binaryLabels(pts: Pt[]): { y: number[]; ok: boolean; note: string } {
   const raw = pts.map(p => p.label ?? 0)
   const classes = Array.from(new Set(raw)).sort((a, b) => a - b)
   const top = classes[classes.length - 1]
-  return { y: raw.map(v => (classes.length > 1 && v === top ? 1 : 0)), ok: classes.length > 1 }
+  return { y: raw.map(v => (classes.length > 1 && v === top ? 1 : 0)), ok: classes.length > 1, note: classes.length > 2 ? ` This is a two-class method, so class ${top} is the positive class and every other class counts as negative.` : '' }
 }
 export const labels = (pts: Pt[]) => pts.map(p => p.label ?? 0)
 export const nClassesOf = (pts: Pt[]) => Math.max(1, ...pts.map(p => (p.label ?? 0) + 1))

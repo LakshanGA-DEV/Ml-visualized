@@ -6,7 +6,7 @@ export type Tone =
   | 'c0' | 'c1' | 'c2' | 'c3' | 'c4'
   | 'accent' | 'cyan' | 'muted' | 'ink' | 'bad' | 'good'
 
-export const CLASS_TONES: Tone[] = ['c0', 'c1', 'c2', 'c3', 'c4']
+const CLASS_TONES: Tone[] = ['c0', 'c1', 'c2', 'c3', 'c4']
 export const classTone = (k: number): Tone => (k < 0 ? 'muted' : CLASS_TONES[k % CLASS_TONES.length])
 
 export type XY = [number, number]
@@ -23,14 +23,15 @@ export interface PPoint {
   o?: number
 }
 export interface PLine { x1: number; y1: number; x2: number; y2: number; tone?: Tone; w?: number; dash?: boolean; o?: number }
-export interface PPath { pts: XY[]; tone?: Tone; w?: number; dash?: boolean; fill?: boolean; o?: number; name?: string }
-export interface PCircle { cx: number; cy: number; r: number; tone?: Tone; dash?: boolean; fill?: boolean; o?: number }
-export interface PRect { x1: number; y1: number; x2: number; y2: number; tone?: Tone; o?: number; dash?: boolean; fill?: boolean }
-export interface PText { x: number; y: number; text: string; tone?: Tone; anchor?: 'start' | 'middle' | 'end' }
-export interface PRegion {
+export interface PPath { pts: XY[]; tone?: Tone; w?: number; dash?: boolean; fill?: boolean; o?: number }
+interface PCircle { cx: number; cy: number; r: number; tone?: Tone; dash?: boolean; fill?: boolean; o?: number }
+interface PRect { x1: number; y1: number; x2: number; y2: number; tone?: Tone; o?: number; dash?: boolean; fill?: boolean }
+interface PText { x: number; y: number; text: string; tone?: Tone; anchor?: 'start' | 'middle' | 'end' }
+export const FAINT = 10
+interface PRegion {
   nx: number
   ny: number
-  /** row-major from bottom-left; class index per cell (-1 = none) */
+  /** row-major from bottom-left; class index per cell (-1 = none). Add FAINT for a paler shade, such as an SVM margin. */
   cells: number[]
   o?: number
 }
@@ -72,9 +73,9 @@ export interface HeatPanel {
 }
 
 export interface GridCell { kind?: 'wall' | 'goal' | 'pit' | 'start'; v?: number; arrow?: 'U' | 'D' | 'L' | 'R' | null }
-export interface GridPanel { kind: 'grid'; title?: string; rows: number; cols: number; cells: GridCell[]; agent?: XY; highlight?: XY; domain?: XY }
+export interface GridPanel { kind: 'grid'; title?: string; rows: number; cols: number; cells: GridCell[]; agent?: XY; domain?: XY }
 
-export interface BarItem { label: string; value: number; tone?: Tone; hi?: boolean }
+interface BarItem { label: string; value: number; tone?: Tone; hi?: boolean }
 export interface BarsPanel { kind: 'bars'; title?: string; items: BarItem[]; domain?: XY; fmt?: number }
 
 export interface DendroPanel {
@@ -123,24 +124,26 @@ export interface Trace extends RunResult {
 }
 
 // ---------- data ----------
-export type DataKind = 'labeled' | 'points' | 'series' | 'table' | 'transactions' | 'ratings' | 'grid' | 'values' | 'none'
+type DataKind = 'labeled' | 'points' | 'table' | 'transactions' | 'ratings' | 'grid' | 'values' | 'none'
 
 export interface Pt { x: number; y: number; label?: number }
 export interface TableData { columns: string[]; rows: (number | null)[][] }
 export interface GridData { rows: number; cols: number; walls: XY[]; goal: XY; pits: XY[]; start: XY }
-export type Ratings = (number | null)[][]
+type Ratings = (number | null)[][]
 export type AnyData = Pt[] | TableData | string[][] | Ratings | GridData | number[] | null
 
 // ---------- params ----------
+/** Sliders that must follow the data: a coordinate, a distance, or the index of a row. */
+type Fit = 'x' | 'y' | 'radius' | 'index'
 export type ParamSpec =
-  | { key: string; label: string; type: 'range'; min: number; max: number; step: number; default: number; hint?: string }
+  | { key: string; label: string; type: 'range'; min: number; max: number; step: number; default: number; fit?: Fit; hint?: string }
   | { key: string; label: string; type: 'select'; options: { value: string; label: string }[]; default: string; hint?: string }
   | { key: string; label: string; type: 'text'; default: string; hint?: string }
 export type Params = Record<string, number | string>
 
-export interface Preset { id: string; name: string; make: (seed: number) => AnyData }
+interface Preset { id: string; name: string; make: (seed: number) => AnyData }
 
-export interface Complexity {
+interface Complexity {
   time: string
   space: string
   note: string

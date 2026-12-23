@@ -2,8 +2,8 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import DataEditor from '../components/DataEditor'
 import { MODULES, TOPICS, TOPIC_BY_CODE, type Topic } from '../content/topics'
-import { algosForTopic, defaultParams, sanitizeParams } from '../engine/registry'
-import type { Algo, AnyData, ParamSpec, Params, Trace, XY } from '../engine/types'
+import { algosForTopic, defaultParams, sanitizeParams, specsFor } from '../engine/registry'
+import type { Algo, AnyData, Frame, ParamSpec, Params, Trace, XY } from '../engine/types'
 import { CodePanel, PlayerBar, StepTable, VarsPanel, stickyPanels, usePlayer, usePlayerKeys } from '../player/Player'
 import { CHECKS, useStore } from '../store'
 import { PanelView } from '../viz/Panels'
@@ -42,11 +42,17 @@ function TopicInner({ topic }: { topic: Topic }) {
 
   // A shared link carries settings in ?p=…; apply them once, then tidy the URL.
   const setParams = useStore(s => s.setParams)
+  const setPreset = useStore(s => s.setPreset)
   useEffect(() => {
     const raw = sp.get('p')
     if (!raw) return
     const decoded = decodeSettings(raw)
-    if (decoded) setParams(algo.id, sanitizeParams(algo, decoded))
+    if (decoded) {
+      const { $preset, $seed, ...params } = decoded
+      if (algo.presets.some(p => p.id === $preset)) setPreset(algo.id, String($preset))
+      if (Number.isInteger($seed)) run.setSeed(Number($seed))
+      setParams(algo.id, params) // cleaned against the data before every run
+    }
     const n = new URLSearchParams(sp); n.delete('p'); setSp(n, { replace: true })
   }, [algo.id, sp.get('p')]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -83,28 +89,29 @@ function TopicInner({ topic }: { topic: Topic }) {
       <div id="topic-panel" role="tabpanel" aria-labelledby={`tab-${tab}`}>
         {tab === 'visualize' && <Visualize algo={algo} run={run} />}
         {tab === 'summary' && <Summary topic={topic} />}
-        {tab === 'complexity' && <Complexity algo={algo} params={run.params} trace={run.trace} />}
-        {tab === 'data' && <DataEditor key={algo.id} algo={algo} current={run.data} onUse={d => { run.useCustom(d); set('tab', 'visualize') }} />}
+        {tab === 'complexity' && <Complexity key={algo.id} algo={algo} params={run.params} trace={run.trace} />}
+        {tab === 'data' && <DataEditor key={algo.id} algo={algo} current={run.data} onUse={d => { run.applyCustom(d); set('tab', 'visualize') }} />}
       </div>
     </>
   )
 }
 
 // ---------------------------------------------------------------- sharing
-const encodeSettings = (p: Params) => btoa(unescape(encodeURIComponent(JSON.stringify(p)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+const encodeSettings = (p: Params) => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(p)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 function decodeSettings(s: string): Params | null {
   try {
-    const v = JSON.parse(decodeURIComponent(escape(atob(s.replace(/-/g, '+').replace(/_/g, '/')))))
+    const v = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))))
     return v && typeof v === 'object' && !Array.isArray(v) ? (v as Params) : null
   } catch { return null }
 }
 
-function ShareButton({ algo, params }: { algo: Algo; params: Params }) {
+/** The link carries the settings plus the example and sample shown; your own data never leaves the browser. */
+function ShareButton({ algo, run }: { algo: Algo; run: Run }) {
   const [done, setDone] = useState<'idle' | 'copied' | 'failed'>('idle')
   const copy = async () => {
     const url = new URL(window.location.href)
     const hash = new URLSearchParams(url.hash.split('?')[1] ?? '')
-    hash.set('algo', algo.id); hash.set('tab', 'visualize'); hash.set('p', encodeSettings(params))
+    hash.set('algo', algo.id); hash.set('tab', 'visualize'); hash.set('p', encodeSettings({ ...run.params, ...(run.usingCustom ? {} : { $preset: run.presetId ?? '', $seed: run.seed }) }))
     url.hash = `${url.hash.split('?')[0]}?${hash.toString()}`
     try { await navigator.clipboard.writeText(url.toString()); setDone('copied') } catch { setDone('failed') }
     setTimeout(() => setDone('idle'), 2200)
@@ -121,10 +128,11 @@ function useRun(algo: Algo) {
   const setPreset = useStore(s => s.setPreset)
   const setCustom = useStore(s => s.setCustom)
   const [seed, setSeed] = useState(7)
-  const params: Params = useMemo(() => ({ ...defaultParams(algo), ...(saved ?? {}) }), [algo, saved])
   const preset = algo.presets.find(p => p.id === presetId) ?? algo.presets[0]
   const usingCustom = presetId === 'custom' && custom !== undefined
   const data: AnyData = useMemo(() => (usingCustom ? custom : preset?.make(seed) ?? null), [usingCustom, custom, preset, seed])
+  const specs = useMemo(() => specsFor(algo, data), [algo, data])
+  const params: Params = useMemo(() => sanitizeParams(algo, saved ?? {}, data), [algo, saved, data])
   const [trace, setTrace] = useState<Trace | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -143,12 +151,13 @@ function useRun(algo: Algo) {
   }, [algo.id, data, params, seed])
 
   return {
-    algo, params, data, trace, busy, error, seed, usingCustom, hasCustom: custom !== undefined, presetId: usingCustom ? 'custom' : preset?.id,
+    algo, params, specs, data, trace, busy, error, seed, usingCustom, hasCustom: custom !== undefined, presetId: usingCustom ? 'custom' : preset?.id,
     setParam: (k: string, v: number | string) => setParamsStore(algo.id, { ...params, [k]: v }),
     resetParams: () => setParamsStore(algo.id, defaultParams(algo)),
     choosePreset: (id: string) => setPreset(algo.id, id),
     newSample: () => setSeed(s => s + 1),
-    useCustom: (d: AnyData) => setCustom(algo.id, d),
+    setSeed,
+    applyCustom: (d: AnyData) => setCustom(algo.id, d),
     clearCustom: () => setCustom(algo.id, undefined),
   }
 }
@@ -182,9 +191,10 @@ function TextField({ id, s, value, onChange }: { id: string; s: ParamSpec; value
 }
 
 // ---------------------------------------------------------------- visualize
+const NO_FRAMES: Frame[] = []
 function Visualize({ algo, run }: { algo: Algo; run: Run }) {
   const trace = run.trace && run.trace.algoId === algo.id ? run.trace : null
-  const frames = trace?.frames ?? []
+  const frames = trace?.frames ?? NO_FRAMES
   const panelsAt = useMemo(() => stickyPanels(frames), [frames])
   const pl = usePlayer(frames.length, trace)
   usePlayerKeys(pl, frames.length)
@@ -204,9 +214,9 @@ function Visualize({ algo, run }: { algo: Algo; run: Run }) {
         )}
         {run.usingCustom && <button className="btn ghost" onClick={run.clearCustom}>Forget my data</button>}
         {algo.data !== 'none' && !run.usingCustom && algo.data !== 'grid' && algo.data !== 'transactions' && <button className="btn" onClick={run.newSample}>New sample</button>}
-        {algo.params.map(s => <Field key={s.key} s={s} value={run.params[s.key]} onChange={v => run.setParam(s.key, v)} />)}
+        {run.specs.map(s => <Field key={s.key} s={s} value={run.params[s.key]} onChange={v => run.setParam(s.key, v)} />)}
         {algo.params.length > 0 && <button className="btn ghost" onClick={run.resetParams}>Reset settings</button>}
-        {algo.params.length > 0 && <ShareButton algo={algo} params={run.params} />}
+        {(algo.params.length > 0 || algo.data !== 'none') && <ShareButton algo={algo} run={run} />}
         <span className={`status${run.error ? ' err' : ''}`} role="status">
           {run.error ? run.error : run.busy ? 'Running…' : trace ? `${trace.frames.length} steps computed in ${trace.ms.toFixed(1)} ms${trace.truncated ? ' (long run: middle steps condensed)' : ''}` : ''}
         </span>
@@ -222,7 +232,7 @@ function Visualize({ algo, run }: { algo: Algo; run: Run }) {
             </div>
             <div className="stage">
               <PlayerBar pl={pl} count={frames.length} />
-              <div className="note" aria-live="polite"><span className="step-no">{pl.i + 1}</span>{f.note}</div>
+              <div className="note" aria-live={pl.playing ? 'off' : 'polite'}><span className="step-no">{pl.i + 1}</span>{f.note}</div>
               <div className="panels">{panelsAt[pl.i].map((p, k) => <PanelView key={k} p={p} />)}</div>
             </div>
           </div>
@@ -275,7 +285,6 @@ function Complexity({ algo, params, trace }: { algo: Algo; params: Params; trace
   const [pts, setPts] = useState<XY[]>([])
   const [state, setState] = useState<'idle' | 'running' | 'done' | 'error'>('idle')
   const [msg, setMsg] = useState('')
-  useEffect(() => { setPts([]); setState('idle') }, [algo.id])
   const measure = () => {
     setPts([]); setState('running')
     const acc: XY[] = []
