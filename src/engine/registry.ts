@@ -1,5 +1,6 @@
 // Single list of every visualizer plus the function that turns (algo, data, params) into a Trace.
 import * as adv from './algorithms/advanced'
+import * as bas from './algorithms/basics'
 import * as bst from './algorithms/boosting'
 import * as cls from './algorithms/classification'
 import * as cpt from './algorithms/concepts'
@@ -15,14 +16,20 @@ import { Rec } from './types'
 
 const isAlgo = (v: unknown): v is Algo => !!v && typeof v === 'object' && 'run' in (v as object) && 'code' in (v as object)
 
-export const ALGOS: Algo[] = [fnd, cpt, reg, cls, ens, bst, uns, evl, mor, adv].flatMap(m => Object.values(m).filter(isAlgo))
+// Sorted by id inside each file: the order of a module's exports differs between the dev server and the built site.
+export const ALGOS: Algo[] = [fnd, bas, cpt, reg, cls, ens, bst, uns, evl, mor, adv].flatMap(m => Object.values(m).filter(isAlgo).sort((a, b) => (a.id < b.id ? -1 : 1)))
 /** The same list in the order of the lessons, for menus. */
 export const IN_ORDER = ALGOS.slice().sort((a, b) => (a.topics[0] < b.topics[0] ? -1 : a.topics[0] > b.topics[0] ? 1 : 0))
 export const ALGO_BY_ID: Record<string, Algo> = Object.fromEntries(ALGOS.map(a => [a.id, a]))
 
+/** The first choice where two visualizers list a topic at the same position. tests/content.test.ts finds missing ones. */
+const PRIMARY: Record<string, string> = {
+  M001: 'venn', M007: 'valueiter', M012: 'biasvar', M049: 'forestreg', M053: 'lgbm', M060: 'silhouette', M070: 'split', M074: 'shapley', M075: 'tracking', M078: 'cdrift', M084: 'conformal',
+}
 /** Which algorithms visualise a topic code (first is the primary one). */
 export function algosForTopic(code: string): Algo[] {
-  return ALGOS.filter(a => a.topics.includes(code)).sort((a, b) => a.topics.indexOf(code) - b.topics.indexOf(code))
+  const rank = (a: Algo) => a.topics.indexOf(code) - (PRIMARY[code] === a.id ? 0.5 : 0)
+  return ALGOS.filter(a => a.topics.includes(code)).sort((a, b) => rank(a) - rank(b))
 }
 
 export function defaultParams(a: Algo): Params {

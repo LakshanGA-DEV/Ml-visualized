@@ -64,6 +64,7 @@ export const confusion: Algo = {
       const kind = t && yp[i] ? 'TP' : !t && yp[i] ? 'FP' : t ? 'FN' : 'TN'
       if (i < 16) rec.f(() => ({ line: 3, note: `Point ${i}: actual ${t}, p = ${fmt(pr[i], 2)} → predicted ${yp[i]}: ${kind}.`, vars: { i, actual: t, proba: fmt(pr[i], 2), predicted: yp[i], cell: kind }, panels: [heat()] }))
     })
+    if (y.length > 16) rec.f(() => ({ line: 3, note: `The other ${y.length - 16} point(s) are counted the same way. All ${y.length} together: ${TP} TP, ${FP} FP, ${FN} FN, ${TN} TN.`, vars: { TP, FP, FN, TN }, panels: [heat()] }))
     const P = TP / Math.max(1, TP + FP), R = TP / Math.max(1, TP + FN), F1 = (2 * P * R) / Math.max(1e-9, P + R), acc = (TP + TN) / y.length
     rec.f(() => ({ line: 4, note: `Precision ${fmt(P)}: of ${TP + FP} predicted positives, ${TP} were real.`, vars: { precision: fmt(P) }, row: ['precision', fmt(P)], panels: [heat()] }))
     rec.f(() => ({ line: 5, note: `Recall ${fmt(R)}: of ${TP + FN} real positives, ${TP} were found. Lower the threshold to raise recall.`, vars: { recall: fmt(R) }, row: ['recall', fmt(R)], panels: [heat()] }))

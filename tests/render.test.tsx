@@ -13,8 +13,10 @@ import Experiments from '../src/pages/Experiments'
 import Home from '../src/pages/Home'
 import Learn from '../src/pages/Learn'
 import Lesson from '../src/pages/Lesson'
+import ModuleTour from '../src/pages/ModuleTour'
 import Notebook from '../src/pages/Notebook'
 import Progress from '../src/pages/Progress'
+import Showcase from '../src/pages/Showcase'
 import Visualizer from '../src/pages/Visualizer'
 import Shell from '../src/ui/Shell'
 import { PanelView } from '../src/viz/Panels'
@@ -32,6 +34,8 @@ const at = (url: string) => renderToString(
         <Route path="/learn/:code" element={<Lesson />} />
         <Route path="/notebook" element={<Notebook />} />
         <Route path="/progress" element={<Progress />} />
+        <Route path="/showcase" element={<Showcase />} />
+        <Route path="/showcase/:moduleId" element={<ModuleTour />} />
       </Routes>
     </Shell>
   </MemoryRouter>,
@@ -53,9 +57,17 @@ describe('pages', () => {
     expect(at('/experiments')).toContain('Compare models fairly')
     expect(at('/notebook')).toContain('All 85 as one notebook')
   })
+  it('the concept tours render and are linked from home, learn, algorithms and every lesson', () => {
+    expect(count(at('/showcase'), /href="\/showcase\/M0\d\?topic=M\d{3}"/g)).toBe(85)
+    expect(at('/showcase/M04')).toContain('Tour controls')
+    for (const url of ['/', '/algorithms']) expect(at(url)).toContain('href="/showcase"')
+    expect(count(at('/learn'), /href="\/showcase\/M0\d"/g)).toBe(8)
+    expect(at('/learn/M059')).toContain('href="/showcase/M06?topic=M059"')
+  })
   it('unknown addresses show a way back', () => {
     expect(at('/learn/M999')).toContain('See all lessons')
     expect(at('/visualizer/nope')).toContain('See all algorithms')
+    expect(at('/showcase/nope')).toContain('See all concept tours')
   })
   it.each(TOPICS.map(t => t.code))('lesson page %s', code => expect(at(`/learn/${code}`)).toContain('Tick these to master it'))
 })

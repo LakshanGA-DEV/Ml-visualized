@@ -218,6 +218,21 @@ describe('structure, time and decisions', () => {
   it('value iteration equals the linear-programming solution', () => near(run('valueiter', null, { gamma: 0.9, noise: 0.2, iters: 40 }).headline.split('=')[1], ref.mdp, 1e-3))
 })
 
+describe('concept visualizers', () => {
+  it('supervised learning scores the new rows like scikit-learn', () => near(run('supervised', undefined).metrics?.['accuracy on new rows'], 100 * ref.supervised, 0.06))
+  it('regression and classification on the same students', () => {
+    const m = run('regcls', null).metrics!
+    near(m.slope, ref.regcls.slope, 1e-3); near(m.intercept, ref.regcls.intercept, 1e-3); near(m.MAE, ref.regcls.mae, 6e-3); near(m['P(pass)'], ref.regcls.p, 1e-3); near(m.accuracy, 100 * ref.regcls.acc, 0.06)
+  })
+  it('ridge weights and errors for every value of the knob', () => rows(run('knobs', undefined)).forEach((r, i) => { const w = ref.knobs[i]; expect(r[0]).toBe(w.alpha); near(r[1], w.largest, 0.02); near(r[2], w.train, 1e-3); near(r[3], w.val, 1e-3) }))
+  it('logged scores of the nearest-neighbour runs', () => { const log = table(run('tracking', null), 'Experiment log'), t = rows(run('tracking', null)); expect(log.length).toBeGreaterThan(0); [1, 5, 15].forEach((k, i) => near(t[i][4], 100 * ref.log[String(k) as '1'], 0.06)) })
+  it('unsupervised: groups, direction and the loneliest points', () => {
+    const t = run('unsup', ref.blobs.data, { k: 3, rare: 4 }), r = rows(t)
+    near(t.metrics?.['share of spread'], 100 * ref.unsup.share, 0.06); near(String(r[0][2]).split(' ')[1], ref.unsup.inertia, 0.02)
+    expect(String(r[2][1]).match(/\d+/g)!.map(Number).sort()).toEqual([...ref.unsup.rare].sort())
+  })
+})
+
 describe('Experiments page on real data', () => {
   for (const name of ['iris', 'cancer', 'diabetes'] as const) it(`${name}: the same score as scikit-learn in every fold`, () => {
     const D = JSON.parse(readFileSync(`src/content/data/${name}.json`, 'utf8')), want = ref.experiments[name] as unknown as Record<string, number[]>, got: ExpResult[] = []

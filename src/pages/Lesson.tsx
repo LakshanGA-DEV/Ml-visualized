@@ -47,6 +47,7 @@ function Page({ topic }: { topic: Topic }) {
           <p className="crumbs"><Link to="/learn">Learn</Link> <span>/</span> {mod?.name}</p>
           <h1><span className="l-code">{topic.code}</span> {topic.title}</h1>
           <p className="l-lead">{topic.intuition}</p>
+          <Link className="btn sm l-tour" to={`/showcase/${topic.module}?topic=${topic.code}`}><Icon name="start" size={15} />Watch the concept tour</Link>
           <p className="muted">{lesson ? `About ${lesson.minutes} minutes to read, plus the visualizer and quiz` : 'Loading…'}</p>
         </header>
         {err && <p className="status err" role="alert">The lesson text could not be loaded. Check your connection and reload the page.</p>}

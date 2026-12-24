@@ -13,7 +13,7 @@ export const NAV = [
   { to: '/datasets', label: 'Datasets', icon: 'data' }, { to: '/experiments', label: 'Experiments', icon: 'flask' }, { to: '/learn', label: 'Learn', icon: 'book' }, { to: '/notebook', label: 'Notebook', icon: 'code' },
 ]
 export interface Hit { to: string; title: string; hint: string; icon: string }
-const PAGES: Hit[] = [...NAV.map(n => ({ to: n.to, title: n.label, hint: 'Page', icon: n.icon })), { to: '/progress', title: 'Progress tracker', hint: 'Page', icon: 'target' }]
+const PAGES: Hit[] = [...NAV.map(n => ({ to: n.to, title: n.label, hint: 'Page', icon: n.icon })), { to: '/progress', title: 'Progress tracker', hint: 'Page', icon: 'target' }, { to: '/showcase', title: 'Concept tours', hint: 'Page', icon: 'sparkle' }]
 const INDEX: (Hit & { text: string })[] = [
   ...PAGES.map(p => ({ ...p, text: p.title.toLowerCase() })),
   ...TOPICS.map(t => ({ to: `/learn/${t.code}`, title: t.title, hint: `Lesson ${t.code}`, icon: 'book', text: `${t.code} ${t.title} ${t.syntax} ${t.intuition}`.toLowerCase() })),

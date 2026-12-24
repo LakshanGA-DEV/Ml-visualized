@@ -107,14 +107,17 @@ export const biasvar: Algo = {
     const base = (curve?: XY[]): PlanePanel => ({ kind: 'plane', x: e.x, y: e.y, legend: [{ tone: 'c0', label: 'train' }, { tone: 'c1', label: 'test' }], paths: curve ? [{ pts: curve, tone: 'accent', w: 2.5 }] : [], points: [...tr.map(q => ({ x: q.x, y: q.y, c: 0 })), ...tt.map(q => ({ x: q.x, y: q.y, c: 1 }))] })
     rec.f(() => ({ line: 1, note: `${tr.length} training points (cyan) and ${tt.length} held-out test points (pink).`, panels: [base()] }))
     const maxD = Math.min(+p.maxDeg, tr.length - 2)
+    const fits = range(maxD + 1).map(d => lstsq(tr.map(q => polyRow(sc(q.x), d)), ys(tr), 1e-6))
+    const lowest = Math.min(...fits.map(w => mean(tr.map(q => (q.y - polyEval(w, sc(q.x))) ** 2)))) // what a flexible curve reaches on the training rows
     for (let d = 0; d <= maxD; d++) {
-      const w = lstsq(tr.map(q => polyRow(sc(q.x), d)), ys(tr), 1e-6)
+      const w = fits[d]
       const f = (x: number) => polyEval(w, sc(x))
       const trE = mean(tr.map(q => (q.y - f(q.x)) ** 2)), teE = mean(tt.map(q => (q.y - f(q.x)) ** 2))
       errs.push({ d, tr: trE, te: teE })
       const snap = errs.slice(), yMax = Math.min(Math.max(...snap.map(s => Math.max(s.tr, s.te))) * 1.1, 60)
       const curve = sampleCurve(e.x, f, 120).map(([x, y]) => [x, Math.max(e.y[0] - 5, Math.min(e.y[1] + 5, y))] as XY)
-      const verdict = d <= 1 ? 'Too simple: both errors are high (bias).' : teE > snap[Math.max(0, d - 1)].te * 1.2 && d > 3 ? 'Test error rising while train error falls: overfitting (variance).' : 'Flexible enough to follow the pattern.'
+      const top = snap.reduce((m, s) => (s.te < m.te ? s : m))
+      const verdict = trE > 2 * lowest ? 'Too simple: it misses the pattern even on the training rows (bias).' : teE > top.te * 1.2 ? `Test error is above the ${fmt(top.te)} of degree ${top.d}: the curve now chases noise (variance).` : 'Flexible enough to follow the pattern.'
       rec.f(() => ({ line: 6, note: `Degree ${d}: train MSE ${fmt(trE)}, test MSE ${fmt(teE)}. ${verdict}`, vars: { degree: d, train_err: fmt(trE), test_err: fmt(teE) }, row: [d, fmt(trE), fmt(teE)], panels: [base(curve), { kind: 'plane', title: 'Error vs model complexity', x: [0, maxD], y: [0, yMax], xLabel: 'degree', yLabel: 'MSE', legend: [{ tone: 'c0', label: 'train' }, { tone: 'c1', label: 'test' }], paths: [{ pts: snap.map(s => [s.d, Math.min(s.tr, yMax)] as XY), tone: 'c0', w: 2 }, { pts: snap.map(s => [s.d, Math.min(s.te, yMax)] as XY), tone: 'c1', w: 2 }], points: [...snap.map(s => ({ x: s.d, y: Math.min(s.tr, yMax), c: 0, r: 3 })), ...snap.map(s => ({ x: s.d, y: Math.min(s.te, yMax), c: 1, r: 3 }))] }] }))
     }
     const best = errs.reduce((a, b) => (b.te < a.te ? b : a))
@@ -179,7 +182,7 @@ export const regpath: Algo = {
       w.forEach((v, j) => paths[j].push([Math.log10(a), v]))
       const snap = w.slice(), nz = snap.filter(v => Math.abs(v) > 1e-6).length, ps = paths.map(pp => pp.slice())
       rec.f(() => ({
-        line: 7, note: `alpha = ${fmt(a, 4)}: ${nz} non-zero coefficient(s). ${l1 === 0 ? 'L2 shrinks all coefficients smoothly but rarely to zero.' : nz < d ? 'L1 sets weak features exactly to zero.' : 'The penalty is now too weak to remove any feature.'}`,
+        line: 7, note: `alpha = ${fmt(a, 4)}: ${nz} non-zero coefficient(s). ${l1 === 0 ? 'L2 shrinks all coefficients smoothly but rarely to zero.' : p.penalty === 'enet' ? (nz === 0 ? 'The penalty still holds every coefficient at zero.' : `${nz < d ? 'The L1 part sets weak features to zero.' : 'The L1 part is now too weak to remove a feature.'} ${Math.min(snap[0], snap[3]) > snap[0] / 2 ? 'The L2 part shares the weight between the twins' : 'The L2 part is too weak to keep sharing between the twins'} x1 (${fmt(snap[0], 2)}) and x4 (${fmt(snap[3], 2)}).`) : nz < d ? 'L1 sets weak features exactly to zero.' : 'The penalty is now too weak to remove any feature.'}`,
         vars: { alpha: fmt(a, 4), nonzero: nz, ...Object.fromEntries(snap.map((v, j) => [`w${j + 1}`, fmt(v)])) },
         row: [fmt(a, 4), nz, snap.map(v => fmt(v, 2)).join(', ')],
         panels: [
@@ -331,6 +334,7 @@ export const gbrt: Algo = {
     const trees: { t: TreeNode; vals: Map<string, number> }[] = []
     const predict = (x: number) => trees.reduce((s, tr) => s + +p.lr * (tr.vals.get(leafOf(tr.t, [x]).id) ?? 0), init)
     const lossOf = () => (quant ? mean(Y.map((y, i) => Math.max(a * (y - F[i]), (a - 1) * (y - F[i])))) : mean(Y.map((y, i) => (y - F[i]) ** 2)))
+    const below = () => mean(Y.map((y, i) => (y <= F[i] + 1e-9 ? 1 : 0)))
     const curveHist: XY[] = []
     rec.f(() => ({ line: 1, note: `Start from a constant: ${quant ? `the ${a}-quantile` : 'the mean'} of y = ${fmt(init)}.`, vars: { F0: fmt(init) }, panels: [{ kind: 'plane', x: e.x, y: e.y, lines: [{ x1: e.x[0], y1: init, x2: e.x[1], y2: init, tone: 'accent', w: 2.5 }], points: pts2scene(pts, () => ({ c: -1, tone: 'c0' })) }] }))
     for (let m = 0; m < +p.stages; m++) {
@@ -351,7 +355,7 @@ export const gbrt: Algo = {
       const gE = extent(grad.map((v, i) => ({ x: pts[i].x, y: v })))
       const ch = curveHist.slice(), mm = m
       if (m < 12 || m % Math.max(1, Math.floor(+p.stages / 20)) === 0 || m === +p.stages - 1) rec.f(() => ({
-        line: mm < 3 ? 3 + mm : 6, note: `Stage ${mm + 1}: a depth-${p.depth} tree fits the ${quant ? 'pseudo-residuals' : 'residuals'}; the ensemble adds ${p.lr}× its output. Loss ${fmt(L)}.`,
+        line: mm < 3 ? 3 + mm : 6, note: `Stage ${mm + 1}: a depth-${p.depth} tree fits the ${quant ? 'pseudo-residuals' : 'residuals'}; the ensemble adds ${p.lr}× its output. Loss ${fmt(L)}.${quant ? ` ${fmt(100 * below(), 1)}% of the points are now on or below the curve (target ${fmt(100 * a, 0)}%).` : ''}`,
         vars: { m: mm + 1, loss: fmt(L), trees: mm + 1 }, row: [mm + 1, fmt(L)],
         panels: [
           { kind: 'plane', title: 'Ensemble prediction F(x)', x: e.x, y: e.y, paths: [{ pts: sampleCurve(e.x, predict, 160), tone: 'accent', w: 2.5 }], points: pts2scene(pts, () => ({ c: -1, tone: 'c0' })) },
@@ -360,7 +364,7 @@ export const gbrt: Algo = {
         ],
       }))
     }
-    return { headline: `${p.stages} trees, training loss ${fmt(lossOf())}`, metrics: { loss: fmt(lossOf()) }, columns: ['stage', 'loss'] }
+    return { headline: `${p.stages} trees, training loss ${fmt(lossOf())}${quant ? `, ${fmt(100 * below(), 1)}% of the points on or below the curve` : ''}`, metrics: { loss: fmt(lossOf()) }, columns: ['stage', 'loss'] }
   },
   complexity: { time: 'O(M · d · n log n)', space: 'O(M · leaves)', note: 'Trees are built one after another, so stages cannot run in parallel.', model: n => n * Math.log2(n), sizes: [200, 400, 800, 1600], gen: (n, s) => wave(n, s) },
 }

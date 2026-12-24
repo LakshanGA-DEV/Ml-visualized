@@ -126,7 +126,7 @@ export const split: Algo = {
   params: [
     { key: 'val', label: 'Validation share', type: 'range', min: 0, max: 0.4, step: 0.05, default: 0.2 },
     { key: 'test', label: 'Test share', type: 'range', min: 0.1, max: 0.4, step: 0.05, default: 0.2 },
-    { key: 'stratify', label: 'Stratify by class', type: 'select', default: 'yes', options: [{ value: 'yes', label: 'Yes (stratify=y)' }, { value: 'no', label: 'No' }] },
+    { key: 'stratify', label: 'Stratify by class', type: 'select', default: 'yes', options: [{ value: 'yes', label: 'Yes (stratify=y)' }, { value: 'no', label: 'No' }, { value: 'both', label: 'Compare both' }] },
     { key: 'seed', label: 'random_state', type: 'range', min: 1, max: 99, step: 1, default: 42 },
   ],
   presets: [{ id: 'imb', name: 'Imbalanced classes', make: s => twoClassOverlap(50, s, 1.5, 0.25) }, { id: 'b3', name: 'Three classes', make: s => blobs(45, 3, s) }],
@@ -139,17 +139,36 @@ export const split: Algo = {
   ],
   run(pts: Pt[], p, rec) {
     const g = rng(+p.seed), n = pts.length, y = labels(pts), k = Math.max(...y) + 1, e = extent(pts)
-    const role = new Array(n).fill('train')
-    const groups = p.stratify === 'yes' ? range(k).map(c => range(n).filter(i => y[i] === c)) : [range(n)]
-    for (const grp of groups) {
-      const sh = g.shuffle(grp), nt = Math.ceil(sh.length * +p.test - 1e-9), nv = Math.min(sh.length - nt, Math.ceil(sh.length * +p.val - 1e-9))
-      sh.forEach((i, j) => (role[i] = j < nt ? 'test' : j < nt + nv ? 'val' : 'train'))
+    const cut = (stratify: boolean) => {
+      const out: string[] = new Array(n).fill('train')
+      for (const grp of stratify ? range(k).map(c => range(n).filter(i => y[i] === c)) : [range(n)]) {
+        const sh = g.shuffle(grp), nt = Math.ceil(sh.length * +p.test - 1e-9), nv = Math.min(sh.length - nt, Math.ceil(sh.length * +p.val - 1e-9))
+        sh.forEach((i, j) => (out[i] = j < nt ? 'test' : j < nt + nv ? 'val' : 'train'))
+      }
+      return out
     }
+    let role = cut(p.stratify === 'yes')
     const tone = (rl: string) => (rl === 'train' ? 'c0' : rl === 'val' ? 'c2' : 'c1') as 'c0' | 'c1' | 'c2'
     const show = (upto: string[]): PlanePanel => ({ kind: 'plane', x: e.x, y: e.y, legend: [{ tone: 'c0', label: 'train' }, { tone: 'c2', label: 'validation' }, { tone: 'c1', label: 'test' }], points: pts.map((q, i) => ({ x: q.x, y: q.y, c: y[i], tone: upto.includes(role[i]) ? tone(role[i]) : 'muted', r: 4.8, o: upto.includes(role[i]) ? 1 : 0.4 })) })
     const share = (rl: string) => range(k).map(c => { const m = range(n).filter(i => role[i] === rl); return m.length ? m.filter(i => y[i] === c).length / m.length : 0 })
-    const bars = () => ({ kind: 'bars' as const, title: 'Share of the last class in each split', domain: [0, 1] as XY, items: ['train', 'val', 'test'].map(rl => ({ label: rl, value: share(rl)[k - 1] ?? 0, tone: tone(rl) })) })
+    const bars = () => ({ kind: 'bars' as const, title: `Share of class ${k - 1} in each split`, domain: [0, 1] as XY, items: ['train', 'val', 'test'].map(rl => ({ label: rl, value: share(rl)[k - 1] ?? 0, tone: tone(rl) })) })
     rec.f(() => ({ line: 1, note: `${n} samples (X has shape (${n}, 2)), the shape shows the class.`, vars: { 'X.shape': `(${n}, 2)`, 'y.shape': `(${n},)` }, panels: [show([])] }))
+    if (p.stratify === 'both') {
+      // the same rows cut twice: once at random, once class by class
+      const all = mean(y.map(v => (v === k - 1 ? 1 : 0))), pc = (v: number) => `${fmt(100 * v, 1)}%`, parts = ['train', 'val', 'test'].filter(rl => role.includes(rl)), gaps: number[] = []
+      rec.f(() => ({ line: 1, note: `Class ${k - 1} makes up ${pc(all)} of the data. A fair split keeps that share in every part.`, vars: { [`share of class ${k - 1}`]: pc(all) }, panels: [show([])] }))
+      const both: { label: string; value: number; tone: 'muted' | 'good' }[] = []
+      for (const st of [false, true]) {
+        if (st) role = cut(true)
+        const sh = parts.map(rl => share(rl)[k - 1]), gap = Math.max(...sh) - Math.min(...sh), pic = [show(parts), bars()], size = parts.map(rl => role.filter(v => v === rl).length)
+        gaps.push(gap)
+        parts.forEach((rl, i) => both.push({ label: `${st ? 'strat.' : 'random'} ${rl}`, value: sh[i], tone: st ? 'good' : 'muted' }))
+        rec.f(() => ({ line: st ? 2 : 1, note: `${st ? 'Stratified: each class is cut separately' : 'Random cut: luck decides'}. Class ${k - 1} is ${parts.map((rl, i) => `${pc(sh[i])} of ${rl}`).join(', ')}.`, vars: { stratify: st ? 'y' : 'None', 'largest gap': pc(gap) }, panels: pic }))
+        parts.forEach((rl, i) => rec.f(() => ({ line: st ? 2 : 1, note: `${st ? 'Stratified' : 'Random'} ${rl}: ${size[i]} rows, ${pc(sh[i])} in class ${k - 1}. The whole data has ${pc(all)}.`, row: [`${st ? 'stratified' : 'random'} ${rl}`, size[i], pc(sh[i])], panels: [] })))
+      }
+      rec.f(() => ({ line: 2, note: `Side by side: the random parts differ by up to ${pc(gaps[0])}, the stratified ones by ${pc(gaps[1])}. With few rows of a class, that difference is large.`, vars: { 'gap at random': pc(gaps[0]), 'gap stratified': pc(gaps[1]) }, panels: [show(parts), { kind: 'bars', title: `Share of class ${k - 1}`, items: both }] }))
+      return { headline: `Largest gap between the parts: ${pc(gaps[0])} at random, ${pc(gaps[1])} stratified`, metrics: { 'gap at random': pc(gaps[0]), 'gap stratified': pc(gaps[1]) }, columns: ['part', 'rows', `share of class ${k - 1}`] }
+    }
     rec.f(() => ({ line: 3, note: `${role.filter(v => v === 'test').length} rows locked away as the test set.`, panels: [show(['test'])] }))
     if (+p.val > 0) rec.f(() => ({ line: 4, note: `${role.filter(v => v === 'val').length} rows for validation: tune hyperparameters here.`, panels: [show(['test', 'val'])] }))
     rec.f(() => ({ line: 5, note: `${p.stratify === 'yes' ? 'Stratified: every split keeps the same class mix.' : 'Not stratified: class shares can drift between splits.'}`, panels: [show(['test', 'val', 'train']), bars()] }))

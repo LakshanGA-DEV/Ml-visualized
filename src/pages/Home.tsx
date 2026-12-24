@@ -4,6 +4,7 @@ import { TOPIC_BY_CODE, TOPICS } from '../content/topics'
 import { doneCount, dueCodes, streak, topicProgress, useStore } from '../store'
 import HeroScene from '../ui/HeroScene'
 import { ConceptArt, Icon } from '../ui/icons'
+import TourLink from '../ui/TourLink'
 
 const fam = (f: string) => `/algorithms?family=${encodeURIComponent(f)}`
 const CONCEPTS = [
@@ -50,6 +51,8 @@ export default function Home() {
       <section className="doors" aria-label="Ways to study">
         {DOORS.map(d => <Link key={d.title} to={d.to} className={`door h-${d.hue}`}><Icon name={d.icon} size={54} w={1.5} /><span><b>{d.title}</b><small>{d.text}</small></span><i className="go"><Icon name="arrow" size={18} w={2} /></i></Link>)}
       </section>
+
+      <TourLink />
 
       <section className="home-progress" aria-label="Your progress">
         <div className="hp-bar"><b>{doneCount(progress)} of 85 topics mastered</b><span className="bar" role="img" aria-label={`${s.percent}% of all steps done`}><i style={{ width: `${s.percent}%` }} /></span><span className="muted">{s.learning} in progress{s.due ? `, ${s.due} review${s.due === 1 ? '' : 's'} due` : ''}{streak(activity) > 1 ? `, ${streak(activity)} days in a row` : ''}</span></div>

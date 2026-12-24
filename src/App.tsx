@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense, useEffect, type ReactNode } from 'react'
+import { Component, lazy, Suspense, type ReactNode, useEffect, useRef } from 'react'
 import { Link, Navigate, Route, Routes, useLocation, useNavigationType, useParams, useSearchParams } from 'react-router-dom'
 import { TOPIC_BY_CODE } from './content/topics'
 import { ALGO_BY_ID, algosForTopic } from './engine/registry'
@@ -13,11 +13,14 @@ const Learn = lazy(() => import('./pages/Learn'))
 const Lesson = lazy(() => import('./pages/Lesson'))
 const Notebook = lazy(() => import('./pages/Notebook'))
 const Progress = lazy(() => import('./pages/Progress'))
+const Showcase = lazy(() => import('./pages/Showcase'))
+const ModuleTour = lazy(() => import('./pages/ModuleTour'))
 
 /** New pages open at the top; Back and Forward keep the position the browser remembers. */
 function ScrollToTop() {
-  const { pathname } = useLocation(), how = useNavigationType()
-  useEffect(() => { if (how !== 'POP') window.scrollTo(0, 0) }, [pathname, how])
+  const { pathname } = useLocation(), how = useNavigationType(), last = useRef(pathname)
+  // only for another page: a tour or a filter that rewrites its own address must not move you
+  useEffect(() => { if (last.current !== pathname && how !== 'POP') window.scrollTo(0, 0); last.current = pathname }, [pathname, how])
   return null
 }
 
@@ -57,6 +60,8 @@ export default function App() {
             <Route path="/learn/:code" element={<Lesson />} />
             <Route path="/notebook" element={<Notebook />} />
             <Route path="/progress" element={<Progress />} />
+            <Route path="/showcase" element={<Showcase />} />
+            <Route path="/showcase/:moduleId" element={<ModuleTour />} />
             <Route path="/t/:code" element={<OldLink />} />
             <Route path="/lab" element={<Navigate to="/datasets?id=add" replace />} />
             <Route path="*" element={<div className="page-title"><h1>Page not found</h1><p><Link className="btn" to="/">Home</Link></p></div>} />
