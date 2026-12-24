@@ -1,6 +1,6 @@
 import { blobs, moons, rings, twoClassOverlap, xor } from '../datasets'
 import { argmax, dist2, extent, mean, r, range, regionGrid, rng, sigmoid, variance } from '../math'
-import { autoScaler, binaryLabels, buildTree, labels, logisticFit, logisticProba, nClassesOf, predictTree, SCALE_NOTE, toXY, type TreeNode } from '../models'
+import { autoScaler, binaryLabels, buildTree, labels, linearScores, logisticFit, logisticProba, nClassesOf, predictTree, SCALE_NOTE, smo, softmaxFit, softmaxOf, toXY, type TreeNode } from '../models'
 import { boundary, classLegend, fmt, plus, pts2scene } from '../scene'
 import { FAINT, type Algo, type PlanePanel, type PPath, type Pt, type XY } from '../types'
 import { toVisualTree } from './regression'
@@ -57,8 +57,10 @@ export const logreg: Algo = {
       }
     }
     const acc = mean(X.map((x, i) => ((logisticProba(w, x) >= 0.5 ? 1 : 0) === y[i] ? 1 : 0)))
+    const best = sc.unscale(logisticFit(Z, y, { C: +p.C }))
+    rec.f(() => ({ line: 5, note: `The exact optimum, which LogisticRegression(C=${p.C})${sc.on ? ' on standardised features' : ''} returns, is w = (${fmt(best[1])}, ${fmt(best[2])}), b = ${fmt(best[0])}. Gradient descent is at (${fmt(w[1])}, ${fmt(w[2])}), ${fmt(w[0])}. More epochs close the gap.`, vars: { 'w1 (exact)': fmt(best[1]), 'w2 (exact)': fmt(best[2]), 'b (exact)': fmt(best[0]), 'w1 (GD)': fmt(w[1]), 'w2 (GD)': fmt(w[2]), 'b (GD)': fmt(w[0]) }, panels: [] }))
     rec.f(() => ({ line: 7, note: `Final boundary: ${fmt(w[1])}·x ${plus(w[2])}·y ${plus(w[0])} = 0.`, panels: [scene(), { kind: 'plane', title: 'The sigmoid squashes any score into (0, 1)', x: [-6, 6], y: [0, 1], xLabel: 'z = w·x + b', yLabel: 'p', paths: [{ pts: range(61).map(i => [-6 + i * 0.2, sigmoid(-6 + i * 0.2)] as XY), tone: 'accent', w: 2 }], points: X.slice(0, 40).map((x, i) => { const z = w[0] + w[1] * x[0] + w[2] * x[1]; return { x: Math.max(-6, Math.min(6, z)), y: sigmoid(z), c: y[i], r: 3 } }) }] }))
-    return { headline: `Accuracy ${fmt(acc * 100, 1)}% with log-loss ${fmt(loss())}`, metrics: { accuracy: `${fmt(acc * 100, 1)}%`, 'log-loss': fmt(loss()), w1: fmt(w[1]), w2: fmt(w[2]), b: fmt(w[0]) }, columns: ['epoch', 'w1', 'w2', 'b', 'loss', 'accuracy'] }
+    return { headline: `Accuracy ${fmt(acc * 100, 1)}% with log-loss ${fmt(loss())}`, metrics: { accuracy: `${fmt(acc * 100, 1)}%`, 'log-loss': fmt(loss()), w1: fmt(w[1]), w2: fmt(w[2]), b: fmt(w[0]), 'exact w1': fmt(best[1]), 'exact w2': fmt(best[2]), 'exact b': fmt(best[0]) }, columns: ['epoch', 'w1', 'w2', 'b', 'loss', 'accuracy'] }
   },
   complexity: { time: 'O(epochs · n · d)', space: 'O(n · d)', note: 'Same shape as linear regression, with a sigmoid on top.', model: n => n, sizes: [1000, 2000, 4000, 8000, 16000], gen: (n, s) => twoClassOverlap(n, s) },
 }
@@ -80,7 +82,7 @@ export const softmax: Algo = {
     '    Z = X @ W.T + b                       # one score per class',
     '    P = exp(Z) / exp(Z).sum(axis=1)       # softmax',
     '    loss = -mean(log P[i, y_i])           # cross-entropy',
-    '    W -= lr * (P - Y_onehot).T @ X / n',
+    '    W -= lr * ((P - Y_onehot).T @ X / n + W / (C * n))   # small L2 pull',
     'predict: argmax_k P[k]',
   ],
   run(pts: Pt[], p, rec) {
@@ -95,7 +97,7 @@ export const softmax: Algo = {
     for (let ep = 0; ep < E; ep++) {
       const G = range(k).map(() => [0, 0, 0])
       for (let i = 0; i < n; i++) { const P = probs(X[i]); for (let c = 0; c < k; c++) { const err = P[c] - (y[i] === c ? 1 : 0); G[c][0] += err; G[c][1] += err * S[i][0]; G[c][2] += err * S[i][1] } }
-      for (let c = 0; c < k; c++) for (let j = 0; j < 3; j++) W[c][j] -= (+p.lr * G[c][j]) / n
+      for (let c = 0; c < k; c++) for (let j = 0; j < 3; j++) W[c][j] -= (+p.lr * (G[c][j] + (j ? W[c][j] : 0))) / n
       if (ep % every === 0 || ep === E - 1) {
         const L = loss(), P0 = probs(X[0]), ee = ep
         const acc = mean(X.map((x, i) => (argmax(probs(x)) === y[i] ? 1 : 0)))
@@ -103,7 +105,9 @@ export const softmax: Algo = {
       }
     }
     const acc = mean(X.map((x, i) => (argmax(probs(x)) === y[i] ? 1 : 0)))
-    return { headline: `${k} classes, accuracy ${fmt(acc * 100, 1)}%`, metrics: { accuracy: `${fmt(acc * 100, 1)}%`, 'cross-entropy': fmt(loss()) }, columns: ['epoch', 'loss', 'accuracy'] }
+    const best = softmaxFit(S, y, k), bestLoss = -mean(S.map((x, i) => Math.log(Math.max(1e-300, softmaxOf(linearScores(best, x))[y[i]]))))
+    rec.f(() => ({ line: 7, note: `The exact optimum (LogisticRegression with C = 1) has cross-entropy ${fmt(bestLoss)}. Gradient descent reached ${fmt(loss())}.`, vars: { 'loss (GD)': fmt(loss()), 'loss (exact)': fmt(bestLoss) }, panels: [scene(0)] }))
+    return { headline: `${k} classes, accuracy ${fmt(acc * 100, 1)}%`, metrics: { accuracy: `${fmt(acc * 100, 1)}%`, 'cross-entropy': fmt(loss()), 'exact cross-entropy': fmt(bestLoss) }, columns: ['epoch', 'loss', 'accuracy'] }
   },
   complexity: { time: 'O(epochs · n · d · k)', space: 'O(k · d)', note: 'One weight vector per class.', model: n => n, sizes: [1000, 2000, 4000, 8000], gen: (n, s) => blobs(n, 3, s) },
 }
@@ -165,7 +169,8 @@ export const gnb: Algo = {
   ],
   run(pts: Pt[], p, rec) {
     const e = extent(pts), k = nClassesOf(pts), q = [+p.qx, +p.qy]
-    const st = range(k).map(c => { const m = pts.filter(t => t.label === c); return { prior: m.length / pts.length, mx: mean(m.map(t => t.x)), my: mean(m.map(t => t.y)), vx: variance(m.map(t => t.x)) + 1e-3, vy: variance(m.map(t => t.y)) + 1e-3 } })
+    const smooth = 1e-9 * Math.max(variance(pts.map(t => t.x)), variance(pts.map(t => t.y))) || 1e-9 // GaussianNB's var_smoothing
+    const st = range(k).map(c => { const m = pts.filter(t => t.label === c); return { prior: m.length / pts.length, mx: mean(m.map(t => t.x)), my: mean(m.map(t => t.y)), vx: variance(m.map(t => t.x)) + smooth, vy: variance(m.map(t => t.y)) + smooth } })
     const logN = (v: number, mu: number, s2: number) => -0.5 * Math.log(2 * Math.PI * s2) - ((v - mu) ** 2) / (2 * s2)
     const lp = (x: number, y: number) => st.map(s => Math.log(s.prior) + logN(x, s.mx, s.vx) + logN(y, s.my, s.vy))
     const ellipse = (s: (typeof st)[number], c: number, m: number): PPath => ({ pts: range(49).map(i => { const a = (i / 48) * Math.PI * 2; return [s.mx + m * Math.sqrt(s.vx) * Math.cos(a), s.my + m * Math.sqrt(s.vy) * Math.sin(a)] as XY }), tone: (['c0', 'c1', 'c2', 'c3', 'c4'] as const)[c % 5], w: 1.5, dash: m > 1 })
@@ -331,7 +336,7 @@ export const rforest: Algo = {
   complexity: { time: 'O(B · m · n log n · depth)', space: 'O(B · nodes)', note: 'm = features tried per split; independent trees run in parallel.', model: n => n * Math.log2(n), sizes: [200, 400, 800, 1600], gen: (n, s) => moons(n, s) },
 }
 
-// ============ SVM via simplified SMO ============
+// ============ SVM via SMO ============
 export const svm: Algo = {
   id: 'svm',
   name: 'Support vector machine (SMO)',
@@ -341,67 +346,48 @@ export const svm: Algo = {
     { key: 'kernel', label: 'Kernel', type: 'select', default: 'linear', options: [{ value: 'linear', label: 'Linear' }, { value: 'rbf', label: 'RBF (Gaussian)' }, { value: 'poly', label: 'Polynomial (degree 2)' }] },
     { key: 'C', label: 'C (soft margin)', type: 'range', min: 0.05, max: 20, step: 0.05, default: 1 },
     { key: 'gamma', label: 'gamma (RBF)', type: 'range', min: 0.05, max: 3, step: 0.05, default: 0.5 },
-    { key: 'passes', label: 'Max passes', type: 'range', min: 1, max: 20, step: 1, default: 8 },
   ],
   presets: [{ id: 'sep', name: 'Separable blobs', make: s => blobs(30, 2, s, 0.8) }, { id: 'rings', name: 'Rings (try RBF)', make: s => rings(40, s) }, { id: 'moons', name: 'Moons', make: s => moons(40, s) }],
   code: [
-    'alpha = zeros(n); b = 0',
-    'while passes < max_passes:',
-    '    for i with KKT violation:',
-    '        pick j ≠ i;  compute bounds L, H',
-    '        update alpha_j, clip to [L, H];  update alpha_i',
-    '        update b',
-    'f(x) = Σ alpha_i y_i K(x_i, x) + b        # support vectors: alpha_i > 0',
+    'alpha = zeros(n);  E = -y                    # E[i] = f(x_i) - y_i, without b',
+    'while True:',
+    '    i = argmin E over points whose alpha*y can go up',
+    '    j = argmax E over points whose alpha*y can go down',
+    '    if E[j] - E[i] < tol: break              # KKT conditions hold: optimal',
+    '    step = (E[j] - E[i]) / (K_ii + K_jj - 2 K_ij), clipped to the box [0, C]',
+    '    alpha_i += y_i * step;  alpha_j -= y_j * step;  update E',
+    'b = -mean(E[i] for 0 < alpha_i < C)',
+    'f(x) = sum(alpha_i * y_i * K(x_i, x)) + b    # support vectors: alpha_i > 0',
   ],
   run(pts: Pt[], p, rec) {
     const e = extent(pts), bin = binaryLabels(pts), sc = autoScaler(toXY(pts))
     const X = toXY(pts).map(sc.apply), y = bin.y.map(v => (v ? 1 : -1)), n = X.length, C = +p.C, gm = +p.gamma
     const K = (a: number[], b: number[]) => (p.kernel === 'rbf' ? Math.exp(-gm * ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2)) : p.kernel === 'poly' ? (a[0] * b[0] + a[1] * b[1] + 1) ** 2 : a[0] * b[0] + a[1] * b[1])
     const Km = X.map(a => X.map(b => K(a, b)))
-    const al = new Array(n).fill(0)
-    let b = 0
-    const f = (x: number[]) => al.reduce((s, a, i) => (a > 0 ? s + a * y[i] * K(X[i], x) : s), b)
-    const fi = (i: number) => al.reduce((s, a, j) => (a > 0 ? s + a * y[j] * Km[j][i] : s), b)
-    const g = rng(3)
+    let al: number[] = new Array(n).fill(0), b = 0
+    const isSV = (i: number) => al[i] > 1e-8 * C
+    const f = (x: number[]) => { let s = b; for (let i = 0; i < n; i++) if (al[i] > 0) s += al[i] * y[i] * K(X[i], x); return s }
+    const count = () => range(n).filter(isSV).length
     const scene = (hi: number[] = []): PlanePanel => {
       const grid = regionGrid(e.x, e.y, (a, c) => { const v = f(sc.apply([a, c])); return (v >= 0 ? 1 : 0) + (Math.abs(v) < 1 ? FAINT : 0) }, 40, 28)
-      return { kind: 'plane', x: e.x, y: e.y, legend: [...classLegend(2), { tone: 'muted', label: 'paler shade: inside the margin' }], region: { ...grid, o: 0.24 }, points: pts.map((pt, i) => ({ x: pt.x, y: pt.y, c: y[i] > 0 ? 1 : 0, r: al[i] > 1e-6 ? 6 : 4, ring: hi.includes(i) ? 'accent' : al[i] > 1e-6 ? 'ink' : undefined })) }
+      return { kind: 'plane', x: e.x, y: e.y, legend: [...classLegend(2), { tone: 'muted', label: 'paler shade: inside the margin' }], region: { ...grid, o: 0.24 }, points: pts.map((pt, i) => ({ x: pt.x, y: pt.y, c: y[i] > 0 ? 1 : 0, r: isSV(i) ? 6 : 4, ring: hi.includes(i) ? 'accent' : isSV(i) ? 'ink' : undefined })) }
     }
     rec.f(() => ({ line: 1, note: `All alphas start at zero. Kernel: ${p.kernel}. Ringed points will become support vectors.${bin.note}${sc.on ? SCALE_NOTE : ''}`, panels: [scene()] }))
-    let passes = 0, it = 0, frames = 0
-    while (passes < +p.passes && it < 60) {
-      let changed = 0
-      for (let i = 0; i < n; i++) {
-        const Ei = fi(i) - y[i]
-        if ((y[i] * Ei < -1e-3 && al[i] < C) || (y[i] * Ei > 1e-3 && al[i] > 0)) {
-          let j = g.int(n - 1); if (j >= i) j++
-          const Ej = fi(j) - y[j]
-          const ai = al[i], aj = al[j]
-          const L = y[i] !== y[j] ? Math.max(0, aj - ai) : Math.max(0, ai + aj - C)
-          const H = y[i] !== y[j] ? Math.min(C, C + aj - ai) : Math.min(C, ai + aj)
-          if (L === H) continue
-          const eta = 2 * Km[i][j] - Km[i][i] - Km[j][j]
-          if (eta >= 0) continue
-          al[j] = Math.min(H, Math.max(L, aj - (y[j] * (Ei - Ej)) / eta))
-          if (Math.abs(al[j] - aj) < 1e-5) continue
-          al[i] = ai + y[i] * y[j] * (aj - al[j])
-          const b1 = b - Ei - y[i] * (al[i] - ai) * Km[i][i] - y[j] * (al[j] - aj) * Km[i][j]
-          const b2 = b - Ej - y[i] * (al[i] - ai) * Km[i][j] - y[j] * (al[j] - aj) * Km[j][j]
-          b = al[i] > 0 && al[i] < C ? b1 : al[j] > 0 && al[j] < C ? b2 : (b1 + b2) / 2
-          changed++
-          const sv = al.filter(a => a > 1e-6).length, ii = i, jj = j, ai2 = al[i], aj2 = al[j], bb = b
-          if (frames++ < 70) rec.f(() => ({ line: 5, note: `Optimised the pair (${ii}, ${jj}): alpha_${ii} = ${fmt(ai2)}, alpha_${jj} = ${fmt(aj2)}. ${sv} support vector(s) so far.`, vars: { i: ii, j: jj, [`alpha_${ii}`]: fmt(ai2), [`alpha_${jj}`]: fmt(aj2), b: fmt(bb), SVs: sv }, row: [it + 1, `${ii}, ${jj}`, fmt(ai2), fmt(aj2), sv], panels: [scene([ii, jj])] }))
-        }
-      }
-      passes = changed === 0 ? passes + 1 : 0
-      it++
-    }
-    const sv = al.filter(a => a > 1e-6).length
-    const acc = mean(X.map((x, i) => (Math.sign(f(x)) === y[i] ? 1 : 0)))
-    rec.f(() => ({ line: 7, note: `${passes >= +p.passes ? 'Converged' : `Stopped after ${it} sweeps`} with ${sv} support vectors. Only they define the boundary; deleting any other point changes nothing.`, vars: { SVs: sv, accuracy: `${fmt(acc * 100, 1)}%` }, panels: [scene()] }))
-    return { headline: `${sv} support vectors, training accuracy ${fmt(acc * 100, 1)}%`, metrics: { 'support vectors': sv, accuracy: `${fmt(acc * 100, 1)}%` }, columns: ['sweep', 'pair', 'alpha_i', 'alpha_j', 'SVs'] }
+    const { al: alphas, bias, it, gap, done } = smo(Km, y, C, ({ al: now, E, i, j, gap: g, it: k }) => {
+      if (!rec.on || !(k <= 30 || (k <= 300 && k % 10 === 0) || (k <= 3000 && k % 200 === 0) || k % 4000 === 0)) return
+      al = now
+      // the bias of this moment: average over free vectors, or halfway between the two violators
+      const free = range(n).filter(q => al[q] > 1e-8 * C && al[q] < C * (1 - 1e-8))
+      b = -(free.length ? mean(free.map(q => E[q])) : (E[i] + E[j]) / 2)
+      const sv = count(), ai = al[i], aj = al[j], bb = b, panel = scene([i, j])
+      rec.f(() => ({ line: 7, note: `Update ${k}: points ${i} and ${j} break the optimality conditions the most (gap ${fmt(g, 3)}). New alphas ${fmt(ai)} and ${fmt(aj)}. ${sv} support vector(s) so far.`, vars: { i, j, gap: fmt(g, 3), [`alpha_${i}`]: fmt(ai), [`alpha_${j}`]: fmt(aj), b: fmt(bb), SVs: sv }, row: [k, `${i}, ${j}`, fmt(g, 3), fmt(ai), fmt(aj), sv], panels: [panel] }))
+    })
+    al = alphas; b = bias()
+    const sv = count(), acc = mean(X.map((x, i) => ((f(x) >= 0 ? 1 : -1) === y[i] ? 1 : 0)))
+    rec.f(() => ({ line: 9, note: `${done ? `Optimal after ${it} updates (largest violation ${fmt(gap, 4)})` : `Stopped after ${it} updates`} with ${sv} support vectors. Only they define the boundary; deleting any other point changes nothing.`, vars: { b: fmt(b), SVs: sv, accuracy: `${fmt(acc * 100, 1)}%` }, panels: [scene()] }))
+    return { headline: `${sv} support vectors, training accuracy ${fmt(acc * 100, 1)}%`, metrics: { 'support vectors': sv, accuracy: `${fmt(acc * 100, 1)}%`, b: fmt(b), updates: it }, columns: ['update', 'pair', 'gap', 'alpha_i', 'alpha_j', 'SVs'] }
   },
-  complexity: { time: 'O(n²) to O(n³)', space: 'O(n²) kernel matrix', note: 'Kernel SVMs get slow past tens of thousands of rows.', model: n => n * n, sizes: [50, 100, 150, 200, 300], gen: (n, s) => blobs(n, 2, s) },
+  complexity: { time: 'O(n²) to O(n³)', space: 'O(n²) kernel matrix', note: 'Kernel SVMs get slow past tens of thousands of rows.', model: n => n * n, sizes: [50, 100, 150, 200, 300], gen: (n, s) => blobs(n, 2, s, 1.6) },
 }
 
 // ============ Kernel trick: lifting ============
@@ -421,13 +407,13 @@ export const kernelLift: Algo = {
   run(pts: Pt[], p, rec) {
     const e = extent(pts), { y, note: classNote } = binaryLabels(pts)
     const z = (a: number, b: number) => (p.map === 'radius' ? a * a + b * b : a * b)
-    const lin = logisticFit(toXY(pts), y, { epochs: 300, lr: 0.5 })
+    const lin = logisticFit(toXY(pts), y)
     const accLin = mean(pts.map((pt, i) => ((logisticProba(lin, [pt.x, pt.y]) >= 0.5 ? 1 : 0) === y[i] ? 1 : 0)))
     rec.f(() => ({ line: 2, note: `In the original space, this is the best a straight line can do (linear model accuracy ${fmt(accLin * 100, 1)}%).${classNote}`, panels: [{ kind: 'plane', x: e.x, y: e.y, legend: classLegend(2), region: { ...regionGrid(e.x, e.y, (a, b) => (logisticProba(lin, [a, b]) >= 0.5 ? 1 : 0)), o: 0.15 }, points: pts2scene(pts, (_, i) => ({ c: y[i] })) }] }))
     const Z = pts.map(pt => z(pt.x, pt.y))
     const ze = extent(pts.map((pt, i) => ({ x: pt.x, y: Z[i] })))
     rec.f(() => ({ line: 1, note: `Plot x against the new feature z = ${p.map === 'radius' ? 'x² + y²' : 'x·y'}. Now a horizontal line separates the classes.`, panels: [{ kind: 'plane', title: 'Lifted view', x: ze.x, y: ze.y, xLabel: 'x', yLabel: 'z', points: pts.map((pt, i) => ({ x: pt.x, y: Z[i], c: y[i] })) }] }))
-    const lifted = logisticFit(pts.map((pt, i) => [pt.x, pt.y, Z[i]]), y, { epochs: 600, lr: 0.3 })
+    const lifted = logisticFit(pts.map((pt, i) => [pt.x, pt.y, Z[i]]), y)
     const pr = (a: number, b: number) => logisticProba(lifted, [a, b, z(a, b)])
     const acc = mean(pts.map((pt, i) => ((pr(pt.x, pt.y) >= 0.5 ? 1 : 0) === y[i] ? 1 : 0)))
     rec.f(() => ({ line: 3, note: `A linear model on (x, y, z) reaches ${fmt(acc * 100, 1)}%. Mapped back, its boundary is a curve.`, row: ['linear on (x, y)', `${fmt(accLin * 100, 1)}%`], panels: [{ kind: 'plane', x: e.x, y: e.y, legend: classLegend(2), region: { ...regionGrid(e.x, e.y, (a, b) => (pr(a, b) >= 0.5 ? 1 : 0)), o: 0.18 }, points: pts2scene(pts, (_, i) => ({ c: y[i] })) }] }))
@@ -469,13 +455,13 @@ export const imbalance: Algo = {
     const recall = (w: number[], P: Pt[]) => { const ps = P.filter(t => t.label === 1); return ps.length ? mean(ps.map(t => (logisticProba(w, [t.x, t.y]) >= 0.5 ? 1 : 0))) : 0 }
     const accOf = (w: number[]) => mean(pts.map(t => ((logisticProba(w, [t.x, t.y]) >= 0.5 ? 1 : 0) === t.label ? 1 : 0)))
     const show = (w: number[], P: Pt[], extra: Pt[] = []): PlanePanel => ({ kind: 'plane', x: e.x, y: e.y, legend: [...classLegend(2, ['majority', 'minority']), ...(extra.length ? [{ tone: 'accent' as const, label: 'synthetic' }] : [])], region: { ...regionGrid(e.x, e.y, (a, b) => (logisticProba(w, [a, b]) >= 0.5 ? 1 : 0)), o: 0.15 }, points: [...pts2scene(P), ...extra.map(t => ({ x: t.x, y: t.y, c: 1, ring: 'accent' as const, r: 4 }))] })
-    const base = logisticFit(toXY(pts), y, { epochs: 300 })
+    const base = logisticFit(toXY(pts), y)
     const n1 = y.filter(v => v === 1).length
     rec.f(() => ({ line: 1, note: `Class ${rare} is the minority: ${n1} of ${pts.length} points${want < pos.length ? ` (${pos.length - want} more were set aside to reach the chosen share)` : ''}. The baseline gets ${fmt(accOf(base) * 100, 1)}% accuracy but recalls only ${fmt(recall(base, pts) * 100, 1)}% of positives.`, vars: { positives: n1, accuracy: `${fmt(accOf(base) * 100, 1)}%`, recall: `${fmt(recall(base, pts) * 100, 1)}%` }, row: ['baseline', `${fmt(accOf(base) * 100, 1)}%`, `${fmt(recall(base, pts) * 100, 1)}%`], panels: [show(base, pts)] }))
     let fixed = base
     if (p.fix === 'weights') {
       const w = y.map(v => pts.length / (2 * (v === 1 ? n1 : pts.length - n1)))
-      fixed = logisticFit(toXY(pts), y, { epochs: 300, weights: w })
+      fixed = logisticFit(toXY(pts), y, { weights: w })
       rec.f(() => ({ line: 2, note: `Each positive now counts ${fmt(w[y.indexOf(1)], 2)}× in the loss, so missing one costs more.`, vars: { 'weight(pos)': fmt(w[y.indexOf(1)], 2), 'weight(neg)': fmt(w[y.indexOf(0)], 2) }, panels: [show(fixed, pts)] }))
     } else if (p.fix === 'smote') {
       const P = pts.filter(t => t.label === 1), syn: Pt[] = []
@@ -489,7 +475,7 @@ export const imbalance: Algo = {
         if (s < 10) rec.f(() => ({ line: 5, note: `New synthetic point on the segment between two real positives (t = ${fmt(t, 2)}).`, vars: { made: snap.length, t: fmt(t, 2) }, panels: [{ ...show(base, pts, snap), lines: [{ x1: a.x, y1: a.y, x2: b.x, y2: b.y, tone: 'accent', dash: true }] }] }))
       }
       const all = [...pts, ...syn]
-      fixed = logisticFit(toXY(all), labels(all), { epochs: 300 })
+      fixed = logisticFit(toXY(all), labels(all))
       rec.f(() => ({ line: 5, note: `${syn.length} synthetic positives balance the classes.`, panels: [show(fixed, pts, syn)] }))
     }
     rec.f(() => ({ line: 6, note: `After the fix: accuracy ${fmt(accOf(fixed) * 100, 1)}%, minority recall ${fmt(recall(fixed, pts) * 100, 1)}%. Accuracy alone hid the problem.`, row: [String(p.fix), `${fmt(accOf(fixed) * 100, 1)}%`, `${fmt(recall(fixed, pts) * 100, 1)}%`], panels: [show(fixed, pts)] }))
@@ -526,7 +512,7 @@ export const calibration: Algo = {
     const R1 = rel(raw)
     rec.f(() => ({ line: 2, note: `Reliability diagram: points below the diagonal mean the model says "90%" when it is right less often. Brier score ${fmt(brier(raw))}.`, vars: { brier: fmt(brier(raw)) }, row: ['raw', fmt(brier(raw))], panels: [{ kind: 'plane', title: 'Reliability', x: [0, 1], y: [0, 1], xLabel: 'predicted probability', yLabel: 'observed frequency', paths: [diag, { pts: R1, tone: 'c1', w: 2 }], points: R1.map(([a, b]) => ({ x: a, y: b, c: 1 })) }] }))
     const Z = raw.map(logit)
-    const w = logisticFit(Z.slice(0, half).map(z => [z]), y.slice(0, half), { epochs: 800, lr: 0.5 })
+    const w = logisticFit(Z.slice(0, half).map(z => [z]), y.slice(0, half), { C: 1e6 })
     const cal = Z.map(z => sigmoid(w[0] + w[1] * z))
     const R2 = rel(cal)
     rec.f(() => ({ line: 3, note: `Fitted on ${half} held-out rows, Platt scaling learned a = ${fmt(w[1])}, b = ${fmt(w[0])}. An a below 1 softens over-confident scores.`, vars: { a: fmt(w[1]), b: fmt(w[0]) }, panels: [{ kind: 'plane', title: 'Mapping raw → calibrated', x: [0, 1], y: [0, 1], xLabel: 'raw p', yLabel: 'calibrated p', paths: [diag, { pts: range(51).map(i => { const v = Math.min(0.999, Math.max(0.001, i / 50)); return [v, sigmoid(w[0] + w[1] * logit(v))] as XY }), tone: 'accent', w: 2 }] }] }))

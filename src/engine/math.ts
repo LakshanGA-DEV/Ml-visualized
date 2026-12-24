@@ -105,7 +105,7 @@ export function extent(pts: Pt[], pad = 0.12): { x: XY; y: XY } {
 }
 
 /** Evaluate a classifier on a grid for decision-region shading. */
-export function regionGrid(x: XY, y: XY, fn: (px: number, py: number) => number, nx = 36, ny = 26) {
+export function regionGrid(x: XY, y: XY, fn: (px: number, py: number) => number, nx = 60, ny = 42) {
   const cells: number[] = []
   for (let j = 0; j < ny; j++) {
     const py = y[0] + ((j + 0.5) / ny) * (y[1] - y[0])

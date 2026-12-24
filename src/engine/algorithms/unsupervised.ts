@@ -1,5 +1,6 @@
 import { blobs, groceries, moons, randomBaskets, ratingsMatrix } from '../datasets'
-import { argmax, dist2, extent, mean, quantile, r, range, rng } from '../math'
+import { argmax, dist2, extent, mean, r, range, rng } from '../math'
+import { kmeansFit } from '../models'
 import { classLegend, fmt, pts2scene } from '../scene'
 import type { Algo, PlanePanel, PLine, PPoint, Pt, XY } from '../types'
 
@@ -139,7 +140,7 @@ export const hierarchical: Algo = {
       const lab = colorOf()
       return { kind: 'plane', x: e.x, y: e.y, points: P.map((q, i) => ({ x: q.x, y: q.y, c: lab[i], r: 5, ring: hiA.includes(i) || hiB.includes(i) ? 'accent' : undefined, label: String(i) })) }
     }
-    rec.f(() => ({ line: 2, note: `Start with ${n} clusters, one per point.`, vars: { clusters: n }, panels: [scene(), { kind: 'dendro', leaves: P.map((_, i) => String(i)), merges: [] }] }))
+    rec.f(() => ({ line: 2, note: `Start with ${n} clusters, one per point.${pts.length > n ? ` (Only the first ${n} of your ${pts.length} points are used, so the tree stays readable.)` : ''}`, vars: { clusters: n }, panels: [scene(), { kind: 'dendro', leaves: P.map((_, i) => String(i)), merges: [] }] }))
     let nextId = n
     while (clusters.length > 1) {
       let best = [0, 1], bd = Infinity
@@ -252,13 +253,7 @@ export const silhouette: Algo = {
   ],
   run(pts: Pt[], p, rec) {
     const k = Math.min(+p.k, pts.length - 1), e = extent(pts)
-    // tiny deterministic k-means to get labels
-    let C = range(k).map(j => [pts[Math.floor((j * pts.length) / k)].x, pts[Math.floor((j * pts.length) / k)].y])
-    let lab = new Array(pts.length).fill(0)
-    for (let it = 0; it < 30; it++) {
-      lab = pts.map(q => argmax(C.map(c => -dist2(q.x, q.y, c[0], c[1]))))
-      C = C.map((c, j) => { const m = pts.filter((_, i) => lab[i] === j); return m.length ? [mean(m.map(q => q.x)), mean(m.map(q => q.y))] : c })
-    }
+    const lab = kmeansFit(pts, k).lab
     rec.f(() => ({ line: 1, note: `K-means with k = ${k} gives the labels we will score.`, panels: [{ kind: 'plane', x: e.x, y: e.y, points: pts2scene(pts, (_, i) => ({ c: lab[i] })) }] }))
     const s: number[] = []
     const d = (i: number, j: number) => Math.sqrt(dist2(pts[i].x, pts[i].y, pts[j].x, pts[j].y))
@@ -290,7 +285,7 @@ export const silhouette: Algo = {
 export const pca: Algo = {
   id: 'pca',
   name: 'PCA by power iteration',
-  topics: ['M061', 'M062'],
+  topics: ['M061'],
   data: 'points',
   params: [{ key: 'iters', label: 'Power iterations', type: 'range', min: 1, max: 15, step: 1, default: 8 }],
   presets: [
@@ -342,64 +337,68 @@ export const pca: Algo = {
 }
 
 // ============ Isolation forest ============
+interface INode { size: number; f?: number; t?: number; l?: INode; r?: INode }
+/** Expected depth of an unsuccessful search in a random tree of m points; the constant isolation forest divides by. */
+const cn = (m: number) => (m <= 1 ? 0 : m === 2 ? 1 : 2 * (Math.log(m - 1) + 0.5772156649015329) - (2 * (m - 1)) / m)
+
 export const iforest: Algo = {
   id: 'iforest',
   name: 'Isolation forest',
   topics: ['M063', 'M020'],
   data: 'points',
   params: [
-    { key: 'trees', label: 'Trees', type: 'range', min: 5, max: 60, step: 5, default: 30 },
-    { key: 'target', label: 'Point to isolate (index)', type: 'range', fit: 'index', min: 0, max: 49, step: 1, default: 0 },
+    { key: 'trees', label: 'Trees', type: 'range', min: 10, max: 300, step: 10, default: 100 },
+    { key: 'target', label: 'Point to isolate (index)', type: 'range', fit: 'index', min: 0, max: 44, step: 1, default: 0 },
+    { key: 'share', label: 'Share to flag (contamination)', type: 'range', min: 0.02, max: 0.3, step: 0.01, default: 0.1 },
     { key: 'seed', label: 'Seed', type: 'range', min: 1, max: 99, step: 1, default: 3 },
   ],
-  presets: [{ id: 'blob', name: 'One blob with outliers', make: s => { const b = blobs(40, 1, s, 0.8, false).map(q => ({ x: q.x - 3, y: q.y })); const g = rng(s + 1); b.unshift({ x: 3.2, y: 2.6 }, { x: -2.5, y: 3.4 }); for (let i = 0; i < 3; i++) b.push({ x: r(g.next() * 6 - 3, 2), y: r(g.next() * 6 - 3, 2) }); return b } }],
+  presets: [{ id: 'blob', name: 'One blob with outliers', make: s => { const b = blobs(40, 1, s, 0.8, false).map(q => ({ x: r(q.x - 3, 2), y: q.y })); const g = rng(s + 1); b.unshift({ x: 3.2, y: 2.6 }, { x: -2.5, y: 3.4 }); for (let i = 0; i < 3; i++) b.push({ x: r(g.next() * 6 - 3, 2), y: r(g.next() * 6 - 3, 2) }); return b } }],
   code: [
-    'def isolate(x, data, depth):',
-    '    if len(data) <= 1: return depth',
-    '    f = random feature;  t = random value in range(data[f])',
-    '    side = data[data[f] < t] if x[f] < t else data[data[f] >= t]',
-    '    return isolate(x, side, depth + 1)',
-    'score(x) = 2 ** (-mean_depth(x) / c(n))     # near 1 = anomaly',
+    'def grow(data, depth):                      # one tree per random subsample',
+    '    if len(data) <= 1 or depth == limit: return Leaf(len(data))',
+    '    f = random feature;  t = random value between min and max of data[f]',
+    '    return Node(f, t, grow(data[f] < t), grow(data[f] >= t))',
+    'h(x) = cuts on the way to the leaf of x + c(leaf size)',
+    'score(x) = 2 ** (-mean(h(x) over trees) / c(sample size))   # near 1 = anomaly',
   ],
   run(pts: Pt[], p, rec) {
     const g = rng(+p.seed), n = pts.length, e = extent(pts, 0.05)
-    const target = Math.min(+p.target, n - 1)
-    const cn = (m: number) => (m <= 1 ? 0 : 2 * (Math.log(m - 1) + 0.5772156649) - (2 * (m - 1)) / m)
-    const pathLen = (i: number, record: boolean) => {
-      let idx = range(n), depth = 0
-      let box = { x1: e.x[0], x2: e.x[1], y1: e.y[0], y2: e.y[1] }
-      const rects: { x1: number; y1: number; x2: number; y2: number }[] = []
-      while (idx.length > 1 && depth < 12) {
-        const f = g.int(2)
-        const vals = idx.map(j => (f === 0 ? pts[j].x : pts[j].y))
-        const lo = Math.min(...vals), hi = Math.max(...vals)
-        if (hi - lo < 1e-9) break
-        const t = lo + g.next() * (hi - lo)
-        const xv = f === 0 ? pts[i].x : pts[i].y
-        idx = idx.filter(j => ((f === 0 ? pts[j].x : pts[j].y) < t) === (xv < t))
-        if (f === 0) { if (xv < t) box = { ...box, x2: t }; else box = { ...box, x1: t } } else { if (xv < t) box = { ...box, y2: t }; else box = { ...box, y1: t } }
-        depth++
-        if (record) {
-          rects.push({ ...box })
-          const rs = rects.slice(), d = depth, left = idx.length, ff = f, tt = t
-          rec.f(() => ({ line: 4, note: `Cut on ${ff === 0 ? 'x' : 'y'} at ${fmt(tt, 2)}. ${left} point(s) remain on the target's side.`, vars: { depth: d, remaining: left, feature: ff === 0 ? 'x' : 'y', t: fmt(tt, 2) }, panels: [{ kind: 'plane', x: e.x, y: e.y, rects: rs.map((b, k) => ({ ...b, tone: k === rs.length - 1 ? 'accent' as const : 'muted' as const, dash: k !== rs.length - 1 })), points: pts2scene(pts, (_, j) => ({ c: -1, tone: j === i ? 'accent' : 'c0', r: j === i ? 7 : 4 })) }] }))
-        }
-      }
-      return depth + cn(idx.length)
+    const target = Math.min(+p.target, n - 1), psi = Math.min(256, n), limit = Math.max(1, Math.ceil(Math.log2(Math.max(2, psi))))
+    const val = (i: number, f: number) => (f === 0 ? pts[i].x : pts[i].y)
+    const grow = (idx: number[], depth: number): INode => {
+      if (idx.length <= 1 || depth >= limit) return { size: idx.length }
+      const usable = [0, 1].map(f => { let lo = Infinity, hi = -Infinity; for (const i of idx) { lo = Math.min(lo, val(i, f)); hi = Math.max(hi, val(i, f)) } return [lo, hi] })
+      const fs = [0, 1].filter(f => usable[f][1] - usable[f][0] > 1e-12)
+      if (!fs.length) return { size: idx.length }
+      const f = fs[g.int(fs.length)], t = usable[f][0] + g.next() * (usable[f][1] - usable[f][0])
+      const l = idx.filter(i => val(i, f) < t), rr = idx.filter(i => val(i, f) >= t)
+      return { size: idx.length, f, t, l: grow(l, depth + 1), r: grow(rr, depth + 1) }
     }
-    rec.f(() => ({ line: 1, note: `Watch one random tree isolate point ${target}. Outliers need only a few cuts.`, panels: [{ kind: 'plane', x: e.x, y: e.y, points: pts2scene(pts, (_, j) => ({ c: -1, tone: j === target ? 'accent' : 'c0', r: j === target ? 7 : 4 })) }] }))
-    const firstDepth = pathLen(target, true)
-    rec.f(() => ({ line: 2, note: `Isolated after ${fmt(firstDepth, 2)} cuts (including the expected depth of any leftover points).`, vars: { depth: fmt(firstDepth, 2) } , panels: [] }))
-    const scores = range(n).map(i => {
-      const L = range(+p.trees).map(() => pathLen(i, false))
-      return 2 ** (-mean(L) / cn(n))
-    })
-    const thr = quantile(scores, 0.9)
-    const pp: PPoint[] = pts.map((q, i) => ({ x: q.x, y: q.y, c: -1, tone: scores[i] >= thr ? 'bad' : 'c0', r: 3 + scores[i] * 8, label: scores[i] >= thr ? fmt(scores[i], 2) : undefined }))
-    rec.f(() => ({ line: 6, note: `Averaging over ${p.trees} trees: bigger and red points have higher anomaly scores (top 10% flagged).`, row: ['top score', fmt(Math.max(...scores), 3)], panels: [{ kind: 'plane', x: e.x, y: e.y, points: pp }, { kind: 'bars', title: 'Anomaly score (sorted)', domain: [0, 1], items: range(n).sort((a, b) => scores[b] - scores[a]).slice(0, 12).map(i => ({ label: `#${i}`, value: scores[i], tone: scores[i] >= thr ? 'bad' : 'c0' })) }] }))
-    return { headline: `Most anomalous: point #${argmax(scores)} (score ${fmt(Math.max(...scores), 3)})`, metrics: { 'flag threshold': fmt(thr, 3) }, columns: ['what', 'value'] }
+    const forest = range(+p.trees).map(() => grow(psi < n ? g.shuffle(range(n)).slice(0, psi) : range(n), 0))
+    const depthOf = (tree: INode, i: number) => { let nd = tree, d = 0; while (nd.l && nd.r) { nd = val(i, nd.f as number) < (nd.t as number) ? nd.l : nd.r; d++ } return d + cn(nd.size) }
+
+    const dots = (hi: number) => pts2scene(pts, (_, j) => ({ c: -1, tone: j === hi ? 'accent' as const : 'c0' as const, r: j === hi ? 7 : 4 }))
+    rec.f(() => ({ line: 1, note: `Watch the first of ${p.trees} random trees isolate point ${target}. Outliers need only a few cuts. Trees stop growing at depth ${limit}.`, vars: { trees: +p.trees, limit }, panels: [{ kind: 'plane', x: e.x, y: e.y, points: dots(target) }] }))
+    let nd = forest[0], depth = 0, box = { x1: e.x[0], x2: e.x[1], y1: e.y[0], y2: e.y[1] }
+    const boxes: (typeof box)[] = []
+    while (nd.l && nd.r) {
+      const f = nd.f as number, t = nd.t as number, left = val(target, f) < t
+      box = f === 0 ? (left ? { ...box, x2: t } : { ...box, x1: t }) : left ? { ...box, y2: t } : { ...box, y1: t }
+      nd = left ? nd.l : nd.r; depth++
+      boxes.push(box)
+      const bs = boxes.slice(), d = depth, m = nd.size
+      rec.f(() => ({ line: 4, note: `Cut ${d}: ${f === 0 ? 'x' : 'y'} at ${fmt(t, 2)}. ${m} point(s) remain on the side of point ${target}.`, vars: { depth: d, remaining: m, feature: f === 0 ? 'x' : 'y', t: fmt(t, 2) }, panels: [{ kind: 'plane', x: e.x, y: e.y, rects: bs.map((b, k) => ({ ...b, tone: k === bs.length - 1 ? 'accent' as const : 'muted' as const, dash: k !== bs.length - 1 })), points: dots(target) }] }))
+    }
+    const h0 = depthOf(forest[0], target)
+    rec.f(() => ({ line: 5, note: `${depth} cuts${nd.size > 1 ? `, plus c(${nd.size}) = ${fmt(cn(nd.size), 2)} for the ${nd.size} points still together,` : ''} give h = ${fmt(h0, 2)} in this tree. A typical point needs about c(${psi}) = ${fmt(cn(psi), 2)}.`, vars: { h: fmt(h0, 2), 'c(n)': fmt(cn(psi), 2) }, panels: [] }))
+    const scores = range(n).map(i => 2 ** (-mean(forest.map(t => depthOf(t, i))) / (cn(psi) || 1)))
+    const order = range(n).sort((a, b) => scores[b] - scores[a]), flags = new Set(order.slice(0, Math.max(1, Math.round(n * +p.share))))
+    order.slice(0, 5).forEach((i, k) => rec.f(() => ({ line: 6, note: `Rank ${k + 1}: point ${i} has mean depth ${fmt(mean(forest.map(t => depthOf(t, i))), 2)} over ${p.trees} trees, so its score is ${fmt(scores[i], 3)}.`, vars: { point: i, score: fmt(scores[i], 3) }, row: [k + 1, i, fmt(mean(forest.map(t => depthOf(t, i))), 2), fmt(scores[i], 3)], panels: [{ kind: 'plane', x: e.x, y: e.y, points: dots(i) }] })))
+    const pp: PPoint[] = pts.map((q, i) => ({ x: q.x, y: q.y, c: -1, tone: flags.has(i) ? 'bad' : 'c0', r: 3 + scores[i] * 8, label: flags.has(i) ? fmt(scores[i], 2) : undefined }))
+    rec.f(() => ({ line: 6, note: `Bigger dots have higher scores. The top ${fmt(+p.share * 100, 0)}% (${flags.size} points, red) are flagged.`, panels: [{ kind: 'plane', x: e.x, y: e.y, points: pp }, { kind: 'bars', title: 'Highest anomaly scores', domain: [0, 1], items: order.slice(0, 12).map(i => ({ label: `#${i}`, value: scores[i], tone: flags.has(i) ? 'bad' : 'c0' })) }] }))
+    return { headline: `Most anomalous: point #${order[0]} (score ${fmt(scores[order[0]], 3)})`, metrics: { flagged: flags.size, 'top score': fmt(scores[order[0]], 3) }, columns: ['rank', 'point', 'mean depth', 'score'] }
   },
-  complexity: { time: 'O(t · n log n) to build, O(t log n) per score', space: 'O(t · n)', note: 'Random cuts make each path short: logarithmic in n on average.', model: n => n * Math.log2(n), sizes: [100, 200, 400, 800], gen: (n, s) => blobs(n, 1, s, 1, false) },
+  complexity: { time: 'O(t · ψ log ψ) to build, O(t log ψ) per score', space: 'O(t · ψ)', note: 'ψ is the subsample size (at most 256), so building barely grows with n; scoring is linear in n.', model: n => n, sizes: [400, 800, 1600, 3200], gen: (n, s) => blobs(n, 1, s, 1, false) },
 }
 
 // ============ Apriori ============
@@ -471,7 +470,7 @@ export const apriori: Algo = {
 export const matfact: Algo = {
   id: 'matfact',
   name: 'Matrix factorisation (SGD)',
-  topics: ['M065', 'M062'],
+  topics: ['M065'],
   data: 'ratings',
   params: [
     { key: 'rank', label: 'Latent factors', type: 'range', min: 1, max: 4, step: 1, default: 2 },

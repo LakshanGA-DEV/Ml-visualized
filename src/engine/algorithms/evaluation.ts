@@ -53,12 +53,12 @@ export const confusion: Algo = {
   ],
   run(pts: Pt[], p, rec) {
     const X = toXY(pts), { y, note: classNote } = binaryLabels(pts), e = extent(pts), thr = +p.thr
-    const w = logisticFit(X, y, { epochs: 300 }), pr = X.map(x => logisticProba(w, x))
+    const w = logisticFit(X, y), pr = X.map(x => logisticProba(w, x))
     const yp = pr.map(v => (v >= thr ? 1 : 0))
     let TP = 0, FP = 0, FN = 0, TN = 0
     const cm = (): (number | null)[][] => [[TN, FP], [FN, TP]]
     const heat = () => ({ kind: 'heat' as const, title: 'Confusion matrix (rows: actual, cols: predicted)', rows: ['actual 0', 'actual 1'], cols: ['pred 0', 'pred 1'], values: cm(), scale: 'seq' as const, fmt: 0, texts: [[`TN ${TN}`, `FP ${FP}`], [`FN ${FN}`, `TP ${TP}`]] })
-    rec.f(() => ({ line: 2, note: `Threshold ${thr}: points in the orange region are predicted positive.${classNote}`, panels: [{ kind: 'plane', x: e.x, y: e.y, legend: classLegend(2), region: { ...regionGrid(e.x, e.y, (a, b) => (logisticProba(w, [a, b]) >= thr ? 1 : 0)), o: 0.15 }, points: pts2scene(pts, (_, i) => ({ c: y[i] })) }] }))
+    rec.f(() => ({ line: 2, note: `Threshold ${thr}: points in the pink region are predicted positive.${classNote}`, panels: [{ kind: 'plane', x: e.x, y: e.y, legend: classLegend(2), region: { ...regionGrid(e.x, e.y, (a, b) => (logisticProba(w, [a, b]) >= thr ? 1 : 0)), o: 0.15 }, points: pts2scene(pts, (_, i) => ({ c: y[i] })) }] }))
     y.forEach((t, i) => {
       if (t && yp[i]) TP++; else if (!t && yp[i]) FP++; else if (t && !yp[i]) FN++; else TN++
       const kind = t && yp[i] ? 'TP' : !t && yp[i] ? 'FP' : t ? 'FN' : 'TN'
@@ -94,7 +94,7 @@ export const roc: Algo = {
       rec.f(() => ({ line: 1, note: 'ROC needs both positive and negative examples. Add points of a second class.', panels: [{ kind: 'plane', ...extent(pts), points: pts2scene(pts) }] }))
       return { headline: 'Need two classes for a ROC curve' }
     }
-    const w = logisticFit(X, y, { epochs: 300 }), s = X.map(x => logisticProba(w, x))
+    const w = logisticFit(X, y), s = X.map(x => logisticProba(w, x))
     const order = range(y.length).sort((a, b) => s[b] - s[a])
     const P = y.filter(v => v).length, N = y.length - P
     let TP = 0, FP = 0
@@ -115,8 +115,11 @@ export const roc: Algo = {
     })
     let auc = 0
     for (let k = 1; k < rocPts.length; k++) auc += ((rocPts[k][0] - rocPts[k - 1][0]) * (rocPts[k][1] + rocPts[k - 1][1])) / 2
-    rec.f(() => ({ line: 5, note: `AUC = ${fmt(auc)}. 0.5 is a coin flip, 1.0 is perfect ranking. On rare positives, also read the PR curve.`, vars: { AUC: fmt(auc) }, row: ['ROC-AUC', fmt(auc)], panels: panels() }))
-    return { headline: `ROC-AUC ${fmt(auc)}`, metrics: { AUC: fmt(auc), positives: P, negatives: N }, columns: ['metric', 'value'] }
+    // step-wise sum, the way average_precision_score does it
+    const ap = prPts.reduce((s2, [r1, p1], k) => s2 + (r1 - (k ? prPts[k - 1][0] : 0)) * p1, 0)
+    rec.f(() => ({ line: 5, note: `AUC = ${fmt(auc)}, average precision = ${fmt(ap)}. 0.5 is a coin flip, 1.0 is perfect ranking. On rare positives, also read the PR curve.`, vars: { AUC: fmt(auc), AP: fmt(ap) }, row: ['ROC-AUC', fmt(auc)], panels: panels() }))
+    rec.f(() => ({ line: 5, note: `A model that guesses at random has average precision ${fmt(P / y.length)}, the share of positives.`, row: ['average precision', fmt(ap)], panels: [] }))
+    return { headline: `ROC-AUC ${fmt(auc)}`, metrics: { AUC: fmt(auc), AP: fmt(ap), positives: P, negatives: N }, columns: ['metric', 'value'] }
   },
   complexity: { time: 'O(n log n) (sort by score)', space: 'O(n)', note: 'One sort, then one sweep.', model: n => n * Math.log2(n), sizes: [], gen: () => null },
 }
@@ -161,7 +164,7 @@ export const permimp: Algo = {
   name: 'Permutation feature importance',
   topics: ['M073'],
   data: 'none',
-  params: [{ key: 'repeats', label: 'Shuffles per feature', type: 'range', min: 1, max: 10, step: 1, default: 5 }, { key: 'seed', label: 'Seed', type: 'range', min: 1, max: 99, step: 1, default: 4 }],
+  params: [{ key: 'repeats', label: 'Shuffles per feature', type: 'range', min: 1, max: 30, step: 1, default: 10 }, { key: 'twin', label: 'Correlated features', type: 'select', default: 'no', options: [{ value: 'no', label: 'None' }, { value: 'yes', label: 'x3 is almost a copy of x0' }] }, { key: 'seed', label: 'Seed', type: 'range', min: 1, max: 99, step: 1, default: 4 }],
   presets: [{ id: 'f', name: '5 features: 2 strong, 1 weak, 2 noise', make: () => null }],
   code: [
     'base = model.score(X_val, y_val)',
@@ -173,9 +176,9 @@ export const permimp: Algo = {
   ],
   run(_d, p, rec) {
     const g = rng(+p.seed), n = 200, beta = [2, -1.5, 0.5, 0, 0]
-    const draw = () => { const X = range(n).map(() => range(5).map(() => g.normal())); return { X, y: X.map(x => (x.reduce((s, v, j) => s + v * beta[j], 0) + g.normal() * 0.5 > 0 ? 1 : 0)) } }
+    const draw = () => { const X = range(n).map(() => { const x = range(5).map(() => g.normal()); if (p.twin === 'yes') x[3] = x[0] + 0.1 * x[3]; return x }); return { X, y: X.map(x => (x.reduce((s, v, j) => s + v * beta[j], 0) + g.normal() * 0.5 > 0 ? 1 : 0)) } }
     const train = draw(), { X, y } = draw() // importance is measured on rows the model never saw
-    const w = logisticFit(train.X, train.y, { epochs: 300 })
+    const w = logisticFit(train.X, train.y)
     const score = (M: number[][]) => mean(M.map((x, i) => ((logisticProba(w, x) >= 0.5 ? 1 : 0) === y[i] ? 1 : 0)))
     const base = score(X)
     rec.f(() => ({ line: 1, note: `Baseline accuracy on ${n} validation rows: ${fmt(base, 3)}. True weights are [${beta.join(', ')}].`, vars: { base: fmt(base, 3) }, panels: [] }))
@@ -185,8 +188,9 @@ export const permimp: Algo = {
       for (let rr = 0; rr < +p.repeats; rr++) { const col = g.shuffle(X.map(x => x[j])); drop += base - score(X.map((x, i) => x.map((v, k) => (k === j ? col[i] : v)))) }
       imp.push(drop / +p.repeats)
       const snap = imp.slice(), jj = j
-      rec.f(() => ({ line: 5, note: `Shuffling x${jj} breaks its link to y: accuracy drops by ${fmt(snap[jj], 3)} on average.`, vars: { feature: `x${jj}`, 'mean drop': fmt(snap[jj], 3) }, row: [`x${jj}`, beta[jj], fmt(snap[jj], 3)], panels: [{ kind: 'bars', title: 'Permutation importance', items: snap.map((v, k) => ({ label: `x${k}`, value: v, tone: k === jj ? 'accent' : 'c0' })) }] }))
+      rec.f(() => ({ line: 5, note: `Shuffling x${jj} breaks its link to y: ${snap[jj] > 0.0005 ? `accuracy drops by ${fmt(snap[jj], 3)} on average` : `accuracy does not drop (${fmt(snap[jj], 3)}), so the model does not need it`}.`, vars: { feature: `x${jj}`, 'mean drop': fmt(snap[jj], 3) }, row: [`x${jj}`, beta[jj], fmt(snap[jj], 3)], panels: [{ kind: 'bars', title: 'Permutation importance', items: snap.map((v, k) => ({ label: `x${k}`, value: v, tone: k === jj ? 'accent' : 'c0' })) }] }))
     }
+    if (p.twin === 'yes') rec.f(() => ({ line: 6, note: 'x0 and x3 carry the same information, so the model splits its weight between them and shuffling one alone hides part of the real importance. Drop or group correlated features before you read this chart.', panels: [] }))
     return { headline: `Most important: x${argmax(imp)}`, columns: ['feature', 'true weight', 'importance'] }
   },
   complexity: { time: 'O(d · repeats · cost(score))', space: 'O(n · d)', note: 'No retraining needed, only re-scoring.', model: n => n, sizes: [], gen: () => null },
@@ -254,9 +258,11 @@ export const seeds: Algo = {
       const seed = p.fixed === 'none' ? 1000 + run * 7919 : 42, g = rng(seed)
       let C = g.shuffle(range(pts.length)).slice(0, 4).map(i => [pts[i].x, pts[i].y])
       let lab: number[] = []
-      for (let it = 0; it < 4; it++) {
+      for (let it = 0; it < 100; it++) {
+        const before = lab.join()
         lab = pts.map(q => argmax(C.map(c => -dist2(q.x, q.y, c[0], c[1]))))
         C = C.map((c, j) => { const m = pts.filter((_, i) => lab[i] === j); return m.length ? [mean(m.map(q => q.x)), mean(m.map(q => q.y))] : c })
+        if (lab.join() === before) break // converged
       }
       const inertia = pts.reduce((s, q, i) => s + dist2(q.x, q.y, C[lab[i]][0], C[lab[i]][1]), 0)
       out.push(inertia)

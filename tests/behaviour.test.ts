@@ -1,10 +1,10 @@
 // One test per bug that was found and fixed, plus the helpers behind the interface.
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import { blobs, linearish, moons, series, twoClassOverlap } from '../src/engine/datasets'
 import { autoScaler } from '../src/engine/models'
-import { ALGO_BY_ID, defaultParams, runAlgo, sanitizeParams, specsFor } from '../src/engine/registry'
+import { ALGO_BY_ID, ALGOS, defaultParams, plural, runAlgo, sanitizeParams, specsFor } from '../src/engine/registry'
 import { FAINT, type Params, type Pt } from '../src/engine/types'
-import { decodeBackup, encodeBackup, useStore } from '../src/store'
+import { addDays, CHECKS, dayKey, decodeBackup, doneCount, dueCodes, encodeBackup, nextReview, streak, topicProgress, useStore, type Backup } from '../src/store'
 import { regionRuns } from '../src/viz/Plane'
 
 const pct = (v: unknown) => parseFloat(String(v))
@@ -121,16 +121,68 @@ describe('interface helpers', () => {
     const region = { nx: 4, ny: 2, cells: [0, 0, 1, -1, -1, 1, 1, 1] }
     expect(regionRuns(region)).toEqual([{ c: 0, i: 0, j: 0, len: 2 }, { c: 1, i: 2, j: 0, len: 1 }, { c: 1, i: 1, j: 1, len: 3 }])
   })
-  it('progress survives a backup round trip and merges', () => {
-    const p = { M001: [true, false, true, false] }
-    expect(decodeBackup(encodeBackup(p))).toEqual(p)
-    useStore.setState({ progress: { M001: [false, true, false, false], M002: [true, true, true, true] } })
-    useStore.getState().restoreProgress(p)
-    expect(useStore.getState().progress).toEqual({ M001: [true, true, true, false], M002: [true, true, true, true] })
+  it('step notes use proper plurals', () => {
+    expect(plural('1 point(s) and 3 support vector(s) left')).toBe('1 point and 3 support vectors left')
+    for (const a of ALGOS) { const t = runAlgo(a.id, undefined, {}); expect(t.headline + t.frames.map(f => f.note).join(' '), a.id).not.toMatch(/\(s\)/) }
   })
-  it('rejects files that are not backups and drops odd entries', () => {
+})
+
+describe('progress', () => {
+  const empty: Backup = { progress: {}, study: {}, activity: {}, notes: {}, runs: [] }
+  beforeEach(() => useStore.setState({ ...empty, lastVisited: null }))
+  const S = useStore.getState
+
+  it('a passed quiz comes back after 1, 3, 7, 21 and 60 days, a failed one tomorrow', () => {
+    let s = nextReview({}, 3, 3, '2026-01-01')
+    const seen = [s.due]
+    for (let i = 0; i < 5; i++) { s = nextReview(s, 3, 3, s.due!); seen.push(s.due) }
+    expect(seen).toEqual(['2026-01-02', '2026-01-05', '2026-01-12', '2026-02-02', '2026-04-03', '2026-06-02'])
+    expect(nextReview(s, 1, 3, '2026-06-02')).toMatchObject({ box: 0, due: '2026-06-03', best: 3 })
+  })
+  it('repeating a quiz early does not skip a level', () => {
+    const s = nextReview({}, 3, 3, '2026-01-01')
+    expect(nextReview(s, 3, 3, '2026-01-01')).toMatchObject({ box: 0, due: '2026-01-02' })
+  })
+  it('counts the days in a row and survives until midnight', () => {
+    expect(streak({ '2026-03-01': 1, '2026-02-28': 2, '2026-02-27': 1, '2026-02-25': 1 }, '2026-03-01')).toBe(3)
+    expect(streak({ '2026-02-28': 2, '2026-02-27': 1 }, '2026-03-01')).toBe(2)
+    expect(streak({ '2026-02-27': 1 }, '2026-03-01')).toBe(0)
+    expect(addDays('2026-12-31', 1)).toBe('2027-01-01')
+  })
+  it('records reading, watching and quizzes, and reaches 100% only when all four boxes are ticked', () => {
+    S().markRead('M001'); S().markWatched(['M001']); S().finishQuiz('M001', 3, 3)
+    expect(topicProgress(S().progress.M001, S().study.M001)).toMatchObject({ status: 'learning', percent: 43, auto: [true, true, true] })
+    for (let i = 0; i < CHECKS.length; i++) S().toggleCheck('M001', i)
+    expect(topicProgress(S().progress.M001, S().study.M001)).toMatchObject({ status: 'mastered', percent: 100 })
+    expect(doneCount(S().progress)).toBe(1)
+    expect(Object.values(S().activity)).toEqual([8]) // read 1, watched 1, quiz 2, four ticks
+    expect(dueCodes(S().study, addDays(dayKey(), 1))).toEqual(['M001'])
+  })
+  it('marks reading and watching only once', () => {
+    S().markRead('M002'); S().markRead('M002'); S().markWatched(['M002']); S().markWatched(['M002'])
+    expect(Object.values(S().activity)).toEqual([2])
+  })
+  it('survives a backup round trip', () => {
+    S().toggleCheck('M003', 1); S().finishQuiz('M003', 2, 3); S().setNote('M003', 'my note')
+    S().addRun({ id: 'a', at: '2026-01-01', name: 'n', task: 'classify', dataset: 'd', features: 'x', folds: 5, seed: 1, rows: [{ model: 'm', settings: '-', mean: 0.9, std: 0.1 }], note: '' })
+    const { progress, study, activity, notes, runs } = S(), b = decodeBackup(encodeBackup(S()))!
+    useStore.setState(empty); S().restore(b)
+    expect(JSON.parse(JSON.stringify([S().progress, S().study, S().activity, S().notes, S().runs]))).toEqual(JSON.parse(JSON.stringify([progress, study, activity, notes, runs])))
+  })
+  it('merging a backup never loses newer work', () => {
+    useStore.setState({ progress: { M001: [false, true, false, false], M002: [true, true, true, true] }, notes: { M001: 'new' }, study: { M001: { read: true, best: 3, of: 3, box: 2, due: '2026-05-05' } } })
+    S().restore({ ...empty, progress: { M001: [true, false, true, false] }, notes: { M001: 'old', M004: 'kept' }, study: { M001: { best: 1, of: 3, box: 0, due: '2026-01-01' } } })
+    expect(S().progress).toEqual({ M001: [true, true, true, false], M002: [true, true, true, true] })
+    expect(S().notes).toEqual({ M001: 'new', M004: 'kept' })
+    expect(S().study.M001).toMatchObject({ read: true, best: 3, box: 2, due: '2026-05-05' })
+  })
+  it('reads version 1 backups, rejects other files and drops odd entries', () => {
+    expect(decodeBackup(JSON.stringify({ type: 'ml-visualized-progress', version: 1, progress: { M001: [true, false, true, false] } }))).toEqual({ ...empty, progress: { M001: [true, false, true, false] } })
     expect(decodeBackup('nope')).toBeNull()
     expect(decodeBackup('{"progress":{}}')).toBeNull()
-    expect(decodeBackup(JSON.stringify({ type: 'ml-visualized-progress', progress: { M001: [1, 2], __proto__x: [true, true, true, true], M003: [true, true, true, true] } }))).toEqual({ M003: [true, true, true, true] })
+    const odd = decodeBackup(JSON.stringify({ type: 'ml-visualized-progress', progress: { M001: [1, 2], M086: [true, true, true, true], M003: [true, true, true, true] }, study: { M001: { best: 'x', due: 'soon' }, bad: {} }, activity: { today: 4, '2026-01-01': 2 }, notes: { M001: 5 }, runs: [{ id: 1 }] }))!
+    expect(odd.progress).toEqual({ M003: [true, true, true, true] })
+    expect(odd.study).toEqual({ M001: {} })
+    expect([odd.activity, odd.notes, odd.runs]).toEqual([{ '2026-01-01': 2 }, {}, []])
   })
 })

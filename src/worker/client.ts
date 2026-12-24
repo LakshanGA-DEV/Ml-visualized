@@ -2,16 +2,18 @@
 // - If a run hangs (huge input, extreme settings) the worker is killed and replaced.
 // - While a run is in flight, newer requests replace older queued ones, so dragging a
 //   slider never builds up a backlog of stale work.
-// - Benchmarks use their own worker so they never delay the visualiser.
+// - Benchmarks use their own worker so they never delay the visualizer.
+import type { ExpInput, ExpResult } from '../engine/experiments'
 import type { AnyData, Params, Trace } from '../engine/types'
 
-type Pending = { resolve: (v: any) => void; reject: (e: Error) => void; onPoint?: (n: number, ms: number) => void; timer: number }
+type Pending = { resolve: (v: any) => void; reject: (e: Error) => void; onPart?: (v: any) => void; timer: number }
 type Queued = { payload: object; timeout: number; resolve: (v: any) => void; reject: (e: Error) => void }
 
 export class Superseded extends Error { constructor() { super('superseded') } }
 
 const RUN_TIMEOUT = 8000
 const BENCH_TIMEOUT = 15000
+const EXPERIMENT_TIMEOUT = 90000
 
 class EngineClient {
   private worker: Worker | null = null
@@ -27,7 +29,7 @@ class EngineClient {
         const m = ev.data
         const p = this.pending.get(m.reqId)
         if (!p) return
-        if (m.type === 'bench-point') { p.onPoint?.(m.n, m.ms); return }
+        if (m.type === 'partial') { p.onPart?.(m.value); return }
         clearTimeout(p.timer)
         this.pending.delete(m.reqId)
         if (m.type === 'error') p.reject(new Error(m.message))
@@ -45,11 +47,11 @@ class EngineClient {
     this.pending.clear()
   }
 
-  private send<T>(payload: object, timeout: number, onPoint?: (n: number, ms: number) => void): Promise<T> {
+  private send<T>(payload: object, timeout: number, onPart?: (v: any) => void): Promise<T> {
     const reqId = this.next++
     return new Promise<T>((resolve, reject) => {
-      const timer = window.setTimeout(() => this.reset(new Error(`Stopped after ${timeout / 1000}s so the page stays responsive. Try fewer points, epochs or iterations.`)), timeout)
-      this.pending.set(reqId, { resolve, reject, onPoint, timer })
+      const timer = window.setTimeout(() => this.reset(new Error(`Stopped after ${timeout / 1000}s so the page stays responsive. Try fewer points, trees or iterations.`)), timeout)
+      this.pending.set(reqId, { resolve, reject, onPart, timer })
       this.w.postMessage({ ...payload, reqId })
     })
   }
@@ -78,11 +80,17 @@ class EngineClient {
   }
 
   bench(algoId: string, params: Params, onPoint: (n: number, ms: number) => void): Promise<boolean> {
-    return this.send<boolean>({ type: 'bench', algoId, params }, BENCH_TIMEOUT, onPoint)
+    return this.send<boolean>({ type: 'bench', algoId, params }, BENCH_TIMEOUT, ([n, ms]) => onPoint(n, ms))
   }
+
+  experiment(input: ExpInput, onResult: (r: ExpResult) => void): Promise<boolean> {
+    return this.send<boolean>({ type: 'experiment', input }, EXPERIMENT_TIMEOUT, onResult)
+  }
+
+  cancel() { this.reset(new Error('Stopped.')) }
 }
 
-/** Visualiser runs. */
+/** Visualizer runs. */
 export const engine = new EngineClient()
-/** Complexity benchmarks (separate worker so they never block a run). */
+/** Benchmarks and experiments (separate worker so they never block a run). */
 export const benchEngine = new EngineClient()

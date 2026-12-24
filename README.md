@@ -1,143 +1,155 @@
-# ML Visualized
+# ML Visualizer
 
 [![MIT License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Step through 85 machine-learning topics the way Python Tutor steps through code. Every topic opens a page where you can:
+**See, play and understand machine learning.** 85 lessons, 79 step-by-step visualizers and a lab for fair model comparisons, all in the browser. No server, no account, no upload.
 
-- **Visualize**: the algorithm's code runs line by line. A gold arrow shows the current line, the variables panel shows what changed, the canvas redraws, and a step table records the intermediate values.
-- **Read the summary**: intuition → why it exists → how it works → example → maths → Python syntax → what to watch out for → a practice task.
-- **See the complexity**: Big-O time and space, plus a live benchmark that times the real algorithm in your browser and compares it with the theoretical curve.
-- **Solve your own problem**: click points onto a canvas or paste CSV, tables, baskets, ratings or a grid world. The same algorithm then solves *your* data step by step.
-- **Share and export**: copy a link that reopens a visualiser with the same settings and the same sample, and download any step table as CSV.
+![Home screen with the menu, the 3D decision boundary and the concept cards](docs/screenshots/home.png)
 
-The home screen is a chess board. The 8 modules are the 8 files (a–h), and each topic is a square. Squares fill in as you complete the 4-step finish-a-topic checklist, and a ♞ marks where you left off. Progress is saved in your browser, and you can back it up to a file and restore it somewhere else.
+## What is inside
 
-The **Problem Lab** reads the shape of pasted numbers (one column, x/y, or x/y/class). It suggests the kinds of problem the data fits, then opens the right visualiser with your data loaded.
+| Page | What you do there |
+|---|---|
+| **Learn** | 85 lessons in 8 modules (M001–M085). Each has the intuition, why it exists, how it works, a worked example with every number, the maths, Python with its real output, common mistakes, practice tasks and a quiz. |
+| **Visualizer** | Watch an algorithm run line by line. The gold arrow shows the current line, the variables show what changed, and the picture redraws at every step. Change any setting and it runs again. |
+| **Algorithms** | All 79 visualizers in 10 families, with a filter. |
+| **Datasets** | Iris, wine, breast tumours, diabetes and nine teaching sets. Look at the numbers, send two columns to a visualizer, or add your own CSV. |
+| **Experiments** | Compare up to eight models on the same folds with a baseline, spread per fold, confusion matrices and a saved log. |
+| **Notebook** | Every script in one place, next to your notes. Download one lesson or all 85 as a Jupyter notebook. |
+| **Progress tracker** | Mastered topics, quiz results, study streak, study calendar and a review plan. |
 
-Your data can be on any scale. Exam marks out of 100 or prices in thousands are standardised where the algorithm needs it (and the page says so), and sliders such as DBSCAN's `eps` or a query point move to fit your numbers.
+### The visualizer
 
-## Screenshots
+![K-means running line by line with its code, variables and plot](docs/screenshots/visualizer.png)
 
-### The board
+![A neural network with its decision regions, weights and loss](docs/screenshots/network.png)
 
-![Chess-board home screen with all 85 topics in 8 module files](docs/screenshots/board.png)
+![XGBoost with the current tree, the loss and all settings](docs/screenshots/tree.png)
 
-### Step-by-step visualiser
+### A lesson
 
-![K-means running line by line with its code, variables, plot and step table](docs/screenshots/visualiser.png)
+![Lesson on ordinary least squares with the progress panel](docs/screenshots/lesson.png)
 
-![Support vector machine after converging, with its decision regions and margin](docs/screenshots/svm.png)
+![The Python script of a lesson with its real output](docs/screenshots/lesson-code.png)
 
-### Topic summary and Problem Lab
+### Data, experiments and progress
 
-![K-means summary with the finish-this-square checklist](docs/screenshots/summary.png)
+![Iris data with scatter plot and summary](docs/screenshots/datasets.png)
 
-![Problem Lab reading pasted data and suggesting classifiers](docs/screenshots/lab.png)
+![Five models compared over the same five folds](docs/screenshots/experiments.png)
+
+![Progress tracker with modules, study days and reviews](docs/screenshots/progress.png)
 
 ### On a phone
 
-<img src="docs/screenshots/mobile.png" alt="The board on a phone screen" width="320">
+![Home, visualizer and lesson on a phone](docs/screenshots/phone.png)
 
-## Coverage
+## How the progress tracker works
 
-| | |
+- Reading a lesson, watching a visualizer to the last step and passing the quiz are recorded by themselves.
+- A topic is **mastered** when you tick its four steps: explain it, work an exercise, apply it, revisit it.
+- After a quiz the topic comes back for review after 1, 3, 7, 21 and 60 days. A weak quiz sends it back to the first level. The bell shows what is due.
+- Everything is stored in your browser. **Save a backup** writes a file that you can restore on another device; newer work is never lost when you merge.
+
+## How the numbers are checked
+
+| Check | Where |
 |---|---|
-| Topics with a summary | 85 / 85 (M001–M085) |
-| Step-by-step visualisers | 58, covering all 85 topics (some visualisers serve several related topics) |
-| Visualisers with a scaling benchmark | 28 |
-| Automated tests | 308: reference checks against scikit-learn, SciPy and pandas, every preset of every visualiser, edge cases (tiny data, duplicates, one class, huge numbers, max settings), performance budgets, every page rendering, content integrity, parsers |
+| 46 of the 79 visualizers give the same answers as scikit-learn, SciPy, statsmodels, pandas or XGBoost on the same data (CatBoost: its published formula) | `tests/reference.test.ts` |
+| The cross-validated scores of the Experiments page match scikit-learn fold by fold on iris, breast tumours and diabetes | `tests/reference.test.ts` |
+| Backpropagation matches numerical gradients, bias² + variance + noise adds up, conformal intervals reach their coverage, Q-learning agrees with value iteration, and more | `tests/theory.test.ts` |
+| Every visualizer survives tiny, repeated, one-class and huge inputs and every extreme setting | `tests/robustness.test.ts` |
+| Every lesson is complete, every formula renders, every question has exactly one right answer | `tests/content.test.ts` |
+| Every script really ran. Its printed output is what the lesson shows, and the numbers in the worked examples are asserted | `scripts/run_lessons.py` |
 
-### How the numbers are checked
+942 automated tests run on every push.
 
-`tests/reference/generate.py` builds small datasets and saves what scikit-learn, SciPy and pandas answer. The test suite then runs the visualisers on the same data and compares: OLS, regression trees, gradient boosting, KNN, Gaussian and multinomial naive Bayes, decision trees, logistic regression, AdaBoost, SVM, ROC-AUC, k-means, silhouette, DBSCAN, all four linkages, PCA, Apriori, IQR fences, `describe()`, KNN imputation and NDCG.
+### What is simplified
 
-That is 22 of the 58 visualisers. The others are covered by the general tests, not by a reference library.
+The algorithms are written from scratch in TypeScript so that each step can be shown.
 
-### Simplified versions
+- The LightGBM and XGBoost visualizers use one feature and small trees. The split and leaf formulas are the real ones.
+- CatBoost is shown through its ordered target encoding only.
+- SHAP is computed exactly over all orders on a three-feature model.
+- The neural network has one hidden layer and trains with full-batch gradient descent.
 
-Some topics are taught with **simplified from-scratch versions**, not the real libraries:
-
-- XGBoost and LightGBM are shown through the GBDT visualiser with an XGBoost-style leaf penalty λ.
-- SHAP is shown as exact Shapley values on a 3-feature model.
-- MLflow is shown through a reproducibility-with-seeds demo.
-
-Each summary gives the real library syntax.
-
-## Tech stack
-
-| Layer | Choice | Why |
-|---|---|---|
-| Build | Vite 8 + TypeScript 7 | Fast dev server, typed code, static output |
-| UI | React 19 + React Router 7 (hash routes) | Component model; hash routes work on GitHub Pages without server config |
-| Engine | Plain TypeScript in **Web Workers** | Algorithms never block the UI; a watchdog kills and restarts runs that take more than 8 s; benchmarks get their own worker |
-| Drawing | Hand-written SVG + `d3-scale` | Full control over the scene; no heavy chart library |
-| Maths | KaTeX | Proper formula rendering |
-| State | Zustand + `localStorage` | Progress, settings and your data are saved in the browser |
-| Tests and lint | Vitest + Oxlint | Tests run the same engine code the browser runs |
-| CI/CD | GitHub Actions → GitHub Pages | Every push to `main` is audited, linted, tested and built, then deployed if Pages is switched on |
-
-## Architecture
-
-```
-            ┌──────────────────────────── main thread ───────────────────────────┐
- Board ──►  │ TopicPage ── useRun(algo, data, params) ──► engine client (Promise) │
- Lab   ──►  │   │  Visualize: CodePanel · VarsPanel · Player · PanelView · Table   │
-            │   │  Summary · Complexity · DataEditor (your problem)                │
-            └───┼───────────────────────────────────────▲──────────────────────────┘
-                │ postMessage {run | bench}             │ Trace {frames, result}
-            ┌───▼──────────────────── Web Worker ───────┴──────────────────────────┐
-            │ registry.runAlgo(id, data, params)                                   │
-            │   algo.run(data, params, rec)  ──►  rec.f(() => Frame) …             │
-            │   Frame = { line, note, vars, row, panels: [plane | tree | heat |    │
-            │             grid | bars | dendro | table] }                          │
-            └──────────────────────────────────────────────────────────────────────┘
-```
-
-The key idea: **algorithms emit scenes, not pixels.** Each visualiser is a pure function. It records frames that describe *what* to show (points, lines, regions, a tree, a heatmap). Seven generic renderers know *how* to draw them, so adding a topic means writing one tracer and no UI code.
-
-More detail, including the data flow, how a run stays responsive, and how to add a visualiser, is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Release notes are in [CHANGELOG.md](CHANGELOG.md).
+Each lesson also gives the library call in one line, where a library has one.
 
 ## Run it locally
 
 ```bash
 npm install
 npm run dev        # http://localhost:5173
-npm test           # 308 tests
-npm run lint       # static checks
-npm run build      # typecheck + production build into dist/
-npm run check      # lint, tests and build in one go
+npm run check      # lint, tests, typecheck and build
 ```
 
-Requires Node 20.19+ (22 recommended).
+Requires Node 20.19+ (24 recommended).
+
+To run the lesson scripts yourself or refresh their saved output:
+
+```bash
+pip install -r scripts/requirements.txt
+python scripts/run_lessons.py --check    # fails if any output changed
+python scripts/run_lessons.py            # rewrites src/content/outputs.json
+```
 
 ## Put it online
 
 1. Open **Settings → Pages** in the GitHub repository and set **Source** to **GitHub Actions**.
 2. Run the *Test, build and deploy* workflow again (or push to `main`).
 
-Until Pages is switched on, the workflow still runs every check and skips only the deploy step. The site is static: no server, database or API keys.
+Until Pages is switched on, the workflow runs every check and skips only the deploy step. The site is static: no server, database or API keys.
 
-## Project layout
+## How it is built
+
+```
+            ┌──────────────────────────── main thread ───────────────────────────┐
+ pages ──►  │ useRun(algo, data, settings) ──► engine client (Promise)           │
+            │ Stage: note · panels · player     Code · Variables · Step table    │
+            └───┬───────────────────────────────────────▲────────────────────────┘
+                │ postMessage {run | bench | experiment} │ Trace {frames, result}
+            ┌───▼──────────────────── Web Worker ───────┴────────────────────────┐
+            │ registry.runAlgo(id, data, settings)                               │
+            │   algo.run(data, settings, rec)  ──►  rec.f(() => Frame) …         │
+            │   Frame = { line, note, vars, row, panels: [plane | tree | net |   │
+            │             heat | grid | bars | dendro | table] }                 │
+            └────────────────────────────────────────────────────────────────────┘
+```
+
+**Algorithms emit scenes, not pixels.** Each visualizer is a pure function that records frames describing *what* to show. Eight generic renderers know *how* to draw them, so a new visualizer needs no UI code. More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Release notes are in [CHANGELOG.md](CHANGELOG.md).
+
+| Layer | Choice |
+|---|---|
+| Build | Vite 8, TypeScript 7 |
+| UI | React 19, React Router 7 (hash routes, so any static host works), Zustand |
+| Engine | Plain TypeScript in Web Workers with a watchdog |
+| Drawing | Hand-written SVG and canvas, `d3-scale`, KaTeX for formulas |
+| Tests | Vitest, Oxlint, reference data from Python |
+| CI/CD | GitHub Actions → GitHub Pages |
 
 ```
 src/
-  engine/            pure algorithm code (no React)
-    types.ts         Frame, Panel, Trace, Algo contracts
-    math.ts          seeded RNG, linear algebra helpers
-    datasets.ts      seeded synthetic datasets
-    models.ts        shared learners (logistic, CART trees, KNN) and feature scaling
-    algorithms/      58 tracers grouped by module
-    registry.ts      list of visualisers, runAlgo, benchAlgo, settings that fit the data
-  worker/            Web Worker + Promise client with timeouts
-  viz/               SVG renderers for each panel kind
-  player/            playback, code, variables and step-table panels
-  components/        data editor, point pad, parsers
-  content/topics.ts  the 85 topic summaries
-  pages/             Board, TopicPage, Lab
-tests/               engine, behaviour, reference, render, content and parser tests
-  reference/         answers from scikit-learn, SciPy and pandas, and the script that makes them
+  content/           topics.ts, lessons/M001.md …, python/M001.py …, saved outputs, datasets
+  engine/            pure algorithm code: models, datasets, experiments, registry
+    algorithms/      79 visualizers grouped by module
+  worker/            Web Worker and its client
+  viz/               the stage and the renderers
+  player/            playback, code, variables and step table
+  components/        lesson text, quiz, data editor, drawing pad
+  pages/             one file per page
+  ui/                menu, search, commands, icons, home scene
+scripts/             runs all lesson scripts and saves their output
+tests/               the checks listed above; reference/ holds the Python side
 ```
+
+## Data sources
+
+- **Iris** (R. A. Fisher), **Wine** and **Breast Cancer Wisconsin (Diagnostic)**: UCI Machine Learning Repository, CC BY 4.0.
+- **Diabetes**: Efron, Hastie, Johnstone and Tibshirani (2004), *Least Angle Regression*, as shipped with scikit-learn.
+- The breast tumour table uses the ten "mean" features. All other data is generated in the app with fixed seeds.
+
+This is a study tool. Nothing in it is medical, legal or financial advice.
 
 ## License
 
-Original project code is available under the [MIT License](LICENSE). Third-party dependencies retain their own licenses.
+The code and the lessons are available under the [MIT License](LICENSE). Datasets and third-party packages keep their own licenses.

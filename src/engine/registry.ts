@@ -1,9 +1,12 @@
-// Single list of every visualiser plus the function that turns (algo, data, params) into a Trace.
+// Single list of every visualizer plus the function that turns (algo, data, params) into a Trace.
 import * as adv from './algorithms/advanced'
+import * as bst from './algorithms/boosting'
 import * as cls from './algorithms/classification'
+import * as cpt from './algorithms/concepts'
 import * as ens from './algorithms/ensembles'
 import * as evl from './algorithms/evaluation'
 import * as fnd from './algorithms/foundations'
+import * as mor from './algorithms/models-extra'
 import * as reg from './algorithms/regression'
 import * as uns from './algorithms/unsupervised'
 import { extent } from './math'
@@ -12,7 +15,9 @@ import { Rec } from './types'
 
 const isAlgo = (v: unknown): v is Algo => !!v && typeof v === 'object' && 'run' in (v as object) && 'code' in (v as object)
 
-export const ALGOS: Algo[] = [fnd, reg, cls, ens, uns, evl, adv].flatMap(m => Object.values(m).filter(isAlgo))
+export const ALGOS: Algo[] = [fnd, cpt, reg, cls, ens, bst, uns, evl, mor, adv].flatMap(m => Object.values(m).filter(isAlgo))
+/** The same list in the order of the lessons, for menus. */
+export const IN_ORDER = ALGOS.slice().sort((a, b) => (a.topics[0] < b.topics[0] ? -1 : a.topics[0] > b.topics[0] ? 1 : 0))
 export const ALGO_BY_ID: Record<string, Algo> = Object.fromEntries(ALGOS.map(a => [a.id, a]))
 
 /** Which algorithms visualise a topic code (first is the primary one). */
@@ -84,6 +89,9 @@ function compactFrames(frames: Frame[]) {
   for (const f of frames) for (const p of f.panels) { if (!shared.has(p)) { compact(p); shared.add(p) } }
 }
 
+/** "1 point(s)" → "1 point", "3 support vector(s)" → "3 support vectors". */
+export const plural = (s: string) => s.replace(/\b(\d+)((?: [\w-]+)*? [\w-]+)\(s\)/g, (_, n: string, w: string) => `${n}${w}${n === '1' ? '' : 's'}`)
+
 export function runAlgo(id: string, data: AnyData | undefined, params: Params, record = true, seed = 7): Trace {
   const a = ALGO_BY_ID[id]
   if (!a) throw new Error(`Unknown algorithm "${id}"`)
@@ -93,7 +101,8 @@ export function runAlgo(id: string, data: AnyData | undefined, params: Params, r
   const res = a.run(d, sanitizeParams(a, params, d), rec)
   const ms = performance.now() - t0
   if (record) compactFrames(rec.frames)
-  return { ...res, algoId: id, code: a.code, frames: rec.frames, truncated: rec.truncated, ms }
+  for (const f of rec.frames) { f.note = plural(f.note); if (f.row) f.row = f.row.map(v => (typeof v === 'string' ? plural(v) : v)) }
+  return { ...res, headline: plural(res.headline), algoId: id, code: a.code, frames: rec.frames, truncated: rec.truncated, ms }
 }
 
 /** Time the un-recorded algorithm at each benchmark size (median of 3 runs). */

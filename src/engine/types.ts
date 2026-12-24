@@ -53,6 +53,8 @@ export interface PlanePanel {
   points?: PPoint[]
   texts?: PText[]
   legend?: LegendItem[]
+  /** axes that carry no meaning are drawn without numbers and grid lines */
+  bare?: 'y' | 'both'
 }
 
 export interface TreeNode { id: string; parent?: string; label: string; sub?: string; tone?: Tone; active?: boolean; edge?: string }
@@ -97,7 +99,10 @@ export interface TablePanel {
   hiCells?: XY[]
 }
 
-export type Panel = PlanePanel | TreePanel | HeatPanel | GridPanel | BarsPanel | DendroPanel | TablePanel
+/** Fully connected network: weights[l][to][from], drawn as edges coloured by sign and thickened by size. */
+export interface NetPanel { kind: 'net'; title?: string; layers: string[][]; weights: number[][][] }
+
+export type Panel = NetPanel | PlanePanel | TreePanel | HeatPanel | GridPanel | BarsPanel | DendroPanel | TablePanel
 
 export interface Frame {
   /** 1-based line in the algorithm's pseudo-code */

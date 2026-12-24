@@ -1,46 +1,86 @@
-// Server-side render smoke tests: every page and every topic renders without throwing.
+// Server-side render checks: every page, every visualizer and every picture type renders without throwing.
 import { renderToString } from 'react-dom/server'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { describe, expect, it } from 'vitest'
+import Markdown from '../src/components/Markdown'
+import Quiz from '../src/components/Quiz'
+import { loadLesson } from '../src/content/lessons'
 import { TOPICS } from '../src/content/topics'
-import Board from '../src/pages/Board'
-import Lab from '../src/pages/Lab'
-import TopicPage from '../src/pages/TopicPage'
-import { ALGOS } from '../src/engine/registry'
+import { ALGOS, runAlgo } from '../src/engine/registry'
+import Algorithms from '../src/pages/Algorithms'
+import Datasets from '../src/pages/Datasets'
+import Experiments from '../src/pages/Experiments'
+import Home from '../src/pages/Home'
+import Learn from '../src/pages/Learn'
+import Lesson from '../src/pages/Lesson'
+import Notebook from '../src/pages/Notebook'
+import Progress from '../src/pages/Progress'
+import Visualizer from '../src/pages/Visualizer'
+import Shell from '../src/ui/Shell'
+import { PanelView } from '../src/viz/Panels'
 
 const at = (url: string) => renderToString(
   <MemoryRouter initialEntries={[url]}>
-    <Routes>
-      <Route path="/" element={<Board />} />
-      <Route path="/lab" element={<Lab />} />
-      <Route path="/t/:code" element={<TopicPage />} />
-    </Routes>
+    <Shell>
+      <Routes>
+        <Route path="/" element={<Home />} />
+        <Route path="/algorithms" element={<Algorithms />} />
+        <Route path="/visualizer/:id?" element={<Visualizer />} />
+        <Route path="/datasets" element={<Datasets />} />
+        <Route path="/experiments" element={<Experiments />} />
+        <Route path="/learn" element={<Learn />} />
+        <Route path="/learn/:code" element={<Lesson />} />
+        <Route path="/notebook" element={<Notebook />} />
+        <Route path="/progress" element={<Progress />} />
+      </Routes>
+    </Shell>
   </MemoryRouter>,
 )
+const count = (html: string, re: RegExp) => new Set(html.match(re)).size
 
-describe('pages render', () => {
-  it('board shows all 85 squares', () => {
+describe('pages', () => {
+  it('home shows the menu, the concepts and the three doors', () => {
     const html = at('/')
-    expect((html.match(/href="\/t\/M\d{3}"/g) ?? []).length).toBe(85)
+    for (const t of ['Start Visualizing', 'Explore Algorithms', 'Explore ML Concepts', 'Interactive', 'Run Experiments', 'Notebook']) expect(html).toContain(t)
   })
-  it('lab renders with suggestions for the sample data', () => {
-    expect(at('/lab')).toContain('Predict y from x')
+  it('algorithms lists every visualizer once', () => expect(count(at('/algorithms'), /href="\/visualizer\/\w+"/g)).toBeGreaterThanOrEqual(ALGOS.length))
+  it('learn and progress list all 85 topics', () => {
+    expect(count(at('/learn'), /href="\/learn\/M\d{3}"/g)).toBe(85)
+    expect(count(at('/progress'), /href="\/learn\/M\d{3}"/g)).toBe(85)
   })
-  it('unknown topic shows a way back', () => {
-    expect(at('/t/M999')).toContain('Back to the board')
+  it('datasets, experiments and notebook render', () => {
+    expect(at('/datasets')).toContain('Iris flowers')
+    expect(at('/experiments')).toContain('Compare models fairly')
+    expect(at('/notebook')).toContain('All 85 as one notebook')
   })
-  for (const t of TOPICS) {
-    it(`summary ${t.code}`, () => {
-      const html = at(`/t/${t.code}?tab=summary`)
-      expect(html).toContain(t.title.replace(/&/g, '&amp;').split(' ')[0])
-      expect(html).toContain('Finish this square')
-    })
-  }
-  for (const a of ALGOS) {
-    it(`visualize + data tabs for ${a.id}`, () => {
-      expect(at(`/t/${a.topics[0]}?algo=${a.id}`)).toContain('Preparing the first run')
-      expect(at(`/t/${a.topics[0]}?algo=${a.id}&tab=data`)).toMatch(/Run on my data|Solve this world|builds its own example/)
-      expect(at(`/t/${a.topics[0]}?algo=${a.id}&tab=complexity`)).toContain('Time')
-    })
-  }
+  it('unknown addresses show a way back', () => {
+    expect(at('/learn/M999')).toContain('See all lessons')
+    expect(at('/visualizer/nope')).toContain('See all algorithms')
+  })
+  it.each(TOPICS.map(t => t.code))('lesson page %s', code => expect(at(`/learn/${code}`)).toContain('Tick these to master it'))
+})
+
+describe('lesson content', () => {
+  it.each(TOPICS.map(t => t.code))('%s renders without broken formulas', async code => {
+    const l = await loadLesson(code)
+    const html = renderToString(<MemoryRouter>{l.sections.map(s => <Markdown key={s.id} src={s.body} />)}<Quiz code={code} quiz={l.quiz} /></MemoryRouter>)
+    expect(html).not.toContain('katex-error')
+    expect(html).not.toMatch(/\*\*|\$\$/)
+  })
+})
+
+describe('visualizers', () => {
+  it.each(ALGOS.map(a => a.id))('%s: page, data and complexity', id => {
+    expect(at(`/visualizer/${id}`)).toContain('Preparing the first run')
+    expect(at(`/visualizer/${id}?tab=data`).length).toBeGreaterThan(3000)
+    expect(at(`/visualizer/${id}?tab=cost`)).toContain('Space')
+  })
+  it.each(ALGOS.map(a => a.id))('%s: every picture can be drawn', id => {
+    const frames = runAlgo(id, undefined, {}).frames, pick = [0, 0.3, 0.6, 1].map(f => frames[Math.round(f * (frames.length - 1))])
+    for (const f of pick) for (const p of f.panels) {
+      const html = renderToString(<PanelView p={p} slot="half" />)
+      expect(html).toContain('panel')
+      expect(html, `${id}: ${p.title}`).not.toMatch(p.kind === 'table' ? /undefined|Infinity/ : /NaN|undefined|Infinity/) // a table may show NaN for a missing cell
+    }
+  })
 })

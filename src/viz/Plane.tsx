@@ -20,10 +20,19 @@ export function regionRuns({ nx, cells }: NonNullable<PlanePanel['region']>) {
   return runs
 }
 
-function Plane({ p }: { p: PlanePanel }) {
+/** Where a picture sits on the screen: alone, one of two, the main one of three, or a small one beside it. */
+export type Slot = 'one' | 'half' | 'main' | 'side'
+const SHAPE: Record<Slot, number> = { one: 0.6, half: 0.9, main: 0.86, side: 0.62 }
+/** Height for a picture of width `w`: readable, but leaving room for the heading, the note and the controls. */
+export function fitHeight(w: number, slot: Slot = 'one') {
+  const room = typeof window === 'undefined' ? 400 : Math.max(270, window.innerHeight - 470)
+  return Math.round(Math.min(slot === 'side' ? Math.max(150, room / 2 - 36) : room, Math.max(180, w * SHAPE[slot])))
+}
+
+function Plane({ p, slot }: { p: PlanePanel; slot?: Slot }) {
   const clip = useId().replace(/:/g, '')
   const [wrap, cw] = useWidth<HTMLDivElement>()
-  const W = Math.max(300, cw), H = Math.round(Math.min(400, Math.max(230, W * 0.64)))
+  const W = Math.max(240, cw), H = fitHeight(W, slot)
   const [tip, setTip] = useState<{ x: number; y: number; text: string } | null>(null)
   const { xs, ys } = useMemo(() => {
     const safe = (d: [number, number]): [number, number] => (d[1] - d[0] > 1e-9 && Number.isFinite(d[0]) && Number.isFinite(d[1]) ? d : [d[0] - 1, d[0] + 1])
@@ -61,9 +70,10 @@ function Plane({ p }: { p: PlanePanel }) {
           <clipPath id={clip}><rect x={ML} y={MT} width={pw} height={ph} /></clipPath>
           <marker id={`${clip}-arrow`} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="var(--gold)" /></marker>
         </defs>
+        <rect className="plot-bg" x={ML} y={MT} width={pw} height={ph} rx={4} />
         <g className="grid">
-          {xs.ticks(6).map(t => <line key={`gx${t}`} x1={X(t)} x2={X(t)} y1={MT} y2={H - MB} />)}
-          {ys.ticks(5).map(t => <line key={`gy${t}`} y1={Y(t)} y2={Y(t)} x1={ML} x2={W - MR} />)}
+          {p.bare !== 'both' && xs.ticks(6).map(t => <line key={`gx${t}`} x1={X(t)} x2={X(t)} y1={MT} y2={H - MB} />)}
+          {!p.bare && ys.ticks(5).map(t => <line key={`gy${t}`} y1={Y(t)} y2={Y(t)} x1={ML} x2={W - MR} />)}
         </g>
         <g clipPath={`url(#${clip})`}>
           {p.region && (
@@ -97,12 +107,12 @@ function Plane({ p }: { p: PlanePanel }) {
             const r = pt.r ?? 4, cx = X(pt.x), cy = Y(pt.y)
             const fill = pt.tone ? toneVar(pt.tone) : classColor(pt.c)
             const d = pt.c !== undefined ? shapePath(pt.c, r) : null
-            const stroke = pt.ring ? toneVar(pt.ring) : 'var(--night)'
+            const stroke = pt.ring ? toneVar(pt.ring) : 'var(--plot)'
             const sw = pt.ring ? 2.2 : 1.6
             return (
               <g key={`pt${i}`} transform={`translate(${cx.toFixed(1)},${cy.toFixed(1)})`} opacity={pt.o ?? 1}>
                 {d ? <path d={d} fill={fill} stroke={stroke} strokeWidth={sw} /> : <circle r={r} fill={fill} stroke={stroke} strokeWidth={sw} />}
-                {pt.label && <text className="lbl" x={r + 3} y={-r - 1} fontSize={10.5}>{pt.label}</text>}
+                {pt.label && <text className="lbl" x={cx > W - 60 ? -r - 3 : r + 3} y={cy < MT + r + 14 ? r + 9 : -r - 1} textAnchor={cx > W - 60 ? 'end' : undefined} fontSize={11}>{pt.label}</text>}
               </g>
             )
           })}
@@ -111,8 +121,8 @@ function Plane({ p }: { p: PlanePanel }) {
         <g className="axis">
           <line x1={ML} x2={W - MR} y1={H - MB} y2={H - MB} />
           <line x1={ML} x2={ML} y1={MT} y2={H - MB} />
-          {xs.ticks(6).map(t => <text key={`tx${t}`} x={X(t)} y={H - MB + 15} textAnchor="middle">{fmtTick(t)}</text>)}
-          {ys.ticks(5).map(t => <text key={`ty${t}`} x={ML - 6} y={Y(t) + 4} textAnchor="end">{fmtTick(t)}</text>)}
+          {p.bare !== 'both' && xs.ticks(6).map(t => <text key={`tx${t}`} x={X(t)} y={H - MB + 15} textAnchor="middle">{fmtTick(t)}</text>)}
+          {!p.bare && ys.ticks(5).map(t => <text key={`ty${t}`} x={ML - 6} y={Y(t) + 4} textAnchor="end">{fmtTick(t)}</text>)}
           {p.xLabel && <text x={ML + pw / 2} y={H - 4} textAnchor="middle">{p.xLabel}</text>}
           {p.yLabel && <text transform={`translate(12 ${MT + ph / 2}) rotate(-90)`} textAnchor="middle">{p.yLabel}</text>}
         </g>
