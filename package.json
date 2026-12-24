@@ -1,8 +1,8 @@
 {
   "name": "ml-visualized",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "license": "MIT",
-  "description": "85 machine learning lessons with step-by-step visualizers, a model lab and a progress tracker",
+  "description": "85 machine learning lessons with step-by-step visualizers, animated concept tours, a model lab and a progress tracker",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

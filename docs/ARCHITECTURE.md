@@ -29,6 +29,28 @@ If the watchdog fires, the worker is terminated and recreated, and the UI tells 
 
 When settings change while you are looking at the final step, the new run opens on its final step too; otherwise it restarts and autoplays (unless the system asks for reduced motion).
 
+### Concept tours
+
+```
+/showcase/M06?topic=M059
+  → planFor(code)        visualizer from the registry, plus the example, settings and steps from content/showcase.ts
+  → SegmentCache.load()  a run from this session, or a new one through engine.enqueue()
+  → toSegment()          fill in pictures (stickyPanels), choose the panels, sample the steps
+  → Tour                 one timer: which panel, which step, when the next one is due
+  → TourView             draws the panels, the controls and the shared code window from plain values
+```
+
+- **Queue.** `enqueue()` runs jobs one after another in the same worker. A waiting `run()` always goes first and only ever replaces another `run()`, so the Visualizer keeps "latest wins". Jobs that are no longer needed leave the line through an `AbortSignal`.
+- **Loading.** The active topic is loaded first, then only the next one. With reduced motion every panel shows its final picture, so the rest of the module follows one by one. All 85 runs are never computed at once.
+- **Cache.** 24 sampled runs, two of the largest modules (2 × 12). The one unused for longest is dropped. Failed runs are not kept.
+- **Sampling.** Runs of up to 24 steps are played whole. Longer ones keep the first and the last step, every step where the code line or a number of the final result changes, and evenly spaced steps until there are at least 24.
+- **Pace.** The first step stays 2.2 s and the last 2.8 s. The steps between share about 15 s, but none is shorter than 0.42 s or longer than 1.1 s. The timer stops while the tab is hidden.
+- **Failure.** An error stays in its own panel and the tour moves on after 2.8 s.
+- **Progress.** The tours do not use the store. Watching a tour never counts as watching a visualizer.
+- `PanelView` takes a `height` for these thumbnails. Without it, pictures size themselves as before.
+
+`content/showcase.ts` has one entry per topic: label, caption and honest note, and where the default run would not show the topic, other settings with the reason. `docs/showcase-coverage.md` is generated from it.
+
 ## 3. Contracts (src/engine/types.ts)
 
 | Type | Purpose |
@@ -77,11 +99,12 @@ Each topic has two files:
 ## 7. Adding a visualizer
 
 1. Write an `Algo` in the right `src/engine/algorithms/*.ts` file and export it; the registry picks it up.
-2. List the topic codes it teaches in `topics`, the main one first, and describe it in `src/content/families.ts`.
+2. List the topic codes it teaches in `topics`, the main one first, and describe it in `src/content/families.ts`. If another visualizer lists a topic at the same position, name the first choice in `PRIMARY` (`registry.ts`).
 3. Record frames with `rec.f(() => ({ line, note, vars, row, panels }))`. Keep `row.length === columns.length`.
 4. Add presets (seeded generators) and a `complexity` block. Use `sizes: []` when a benchmark would be meaningless.
 5. If a Python library has the same algorithm, add it to `tests/reference/generate.py` and `tests/reference.test.ts`. If not, test a property that must hold in `tests/theory.test.ts`.
-6. Run `npm run check`.
+6. If it becomes the first visualizer of a topic, check that topic in `src/content/showcase.ts` and refresh the coverage table with `npx vitest run tests/showcase.test.tsx -u`.
+7. Run `npm run check`.
 
 ## 8. Quality guards
 
@@ -92,6 +115,7 @@ Each topic has two files:
 | Fixed bugs stay fixed; review dates, streaks and backups | `tests/behaviour.test.ts` |
 | Default traces stay under 500 KB and 1 s; no crash, hang, NaN or infinity on difficult input | `tests/robustness.test.ts` |
 | Every page, lesson and picture renders | `tests/render.test.tsx` |
+| 85 honest tour entries, exact steps, cache bound, tour order, reduced motion, failed runs, queue against latest wins, coverage table up to date | `tests/showcase.test.tsx` |
 | 85 complete lessons, valid formulas, one right answer per question, saved output for each script | `tests/content.test.ts` |
 | A broken picture shows a message instead of breaking the page | `PanelBoundary` in `viz/Panels.tsx` |
 
@@ -107,7 +131,7 @@ feature branch → PR → GitHub Actions (npm ci, audit, lint, test, build)
 ## 10. Known limits
 
 - Visualizers favour small, readable inputs: up to 400 points, 600 values, 60 table rows. Larger datasets belong on the Experiments page.
-- 46 of the 79 visualizers are compared with a reference library. The others are covered by the theory and robustness tests.
+- 51 of the 84 visualizers are compared with a reference library. The others are covered by the theory and robustness tests.
 - Python does not run inside the app. Lessons show saved output; the notebooks run in Jupyter or Colab.
 - Progress lives in `localStorage`, so it is per browser. Backup and restore move it by hand.
 - The engine is loaded twice, on the page (for names and settings) and in the worker (to compute).

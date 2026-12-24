@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.1.0: concept tours for all 85 topics
+
+**Added**
+- **Concept tours** (`/showcase`): one animated tour per module. Each topic has a panel with a live run, one plain sentence and an honest note on what is simplified. The panels share one code window with the current line, the variables and the result.
+- Tour controls: play, pause, previous, next, restart, five speeds, keyboard, links to a single topic. Reduced motion is respected.
+- Links to the tours from Home, Learn, Algorithms, every lesson and the search.
+- **5 more visualizers** (84 in total): supervised learning with new questions, unsupervised learning (groups, directions, rare points), regression against classification on the same data, parameters against hyperparameters, and an experiment log that repeats a run. All five are compared with scikit-learn.
+- The split visualizer can compare a random and a stratified cut. Quantile boosting reports the share of points below its curve. Elastic net notes explain what each penalty does to twin features. The confusion matrix shows a step in which the remaining points are counted.
+- `docs/showcase-coverage.md` lists the visualizer, example, settings and steps behind every panel.
+
+**Fixed**
+- The polynomial visualizer called degree 2 "flexible enough" although it fitted no better than a straight line, and missed overfitting when the error stayed high without rising. Its verdict now follows the measured errors.
+- Which visualizer came first for a topic could differ between development and the built site. The lesson on LightGBM opened with CatBoost, for example. The order is now fixed.
+- Heat maps and grid worlds have proper table rows for screen readers.
+- Long bar labels are no longer cut off in dense charts.
+
+**Changed**
+- Pages scroll to the top only when you open another page, not when a page updates its own address.
+
+
 ## 2.0.0: ML Visualizer, a complete study app
 
 The app has a new name, a new design and a full course inside.

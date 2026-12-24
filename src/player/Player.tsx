@@ -3,7 +3,7 @@ import type { Frame, Panel, Trace } from '../engine/types'
 import { saveFile } from '../run'
 import { useStore } from '../store'
 
-const reducedMotion = () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+export const reducedMotion = () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 
 export function usePlayer(count: number, resetKey?: unknown, autoplay = true) {
   const [i, setI] = useState(0)
@@ -33,7 +33,7 @@ export function usePlayer(count: number, resetKey?: unknown, autoplay = true) {
 export type PlayerState = ReturnType<typeof usePlayer>
 
 /** Keyboard: space play/pause, arrows step, Home/End jump. Ignored while typing. */
-export function usePlayerKeys(pl: PlayerState, count: number, on = true) {
+export function usePlayerKeys(pl: Pick<PlayerState, 'toggle' | 'step' | 'jump'>, count: number, on = true) {
   useEffect(() => {
     if (!on) return
     const h = (e: KeyboardEvent) => {
@@ -136,7 +136,7 @@ export function StepTable({ trace, i, onJump }: { trace: Trace; i: number; onJum
           <button className="btn ghost sm" onClick={() => downloadCSV(trace)}>Download CSV</button>
         </span>
       </div>
-      <div className="tbl-wrap" ref={ref}>
+      <div className="tbl-wrap" ref={ref} tabIndex={0} role="region" aria-label="Step table">
         <table className="tbl">
           <thead><tr>{trace.columns.map(c => <th key={c}>{c}</th>)}</tr></thead>
           <tbody>

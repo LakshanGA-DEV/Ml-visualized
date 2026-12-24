@@ -26,6 +26,8 @@ describe('topics', () => {
   it('every topic has at least one visualizer and every visualizer real topics', () => {
     expect(TOPICS.filter(t => !algosForTopic(t.code).length).map(t => t.code)).toEqual([])
     const codes = new Set(TOPICS.map(t => t.code))
+    // two visualizers with the same claim to a topic: the registry must name the first one
+    for (const t of TOPICS) { const [a, b] = algosForTopic(t.code), at = (x?: typeof a) => x?.topics.indexOf(t.code) ?? -1; if (b && at(a) === at(b)) expect(readFileSync('src/engine/registry.ts', 'utf8'), t.code).toContain(`${t.code}: '${a.id}'`) }
     for (const a of ALGOS) for (const c of a.topics) expect(codes.has(c), `${a.id} → ${c}`).toBe(true)
   })
   it('every visualizer has a family and a description, and nothing extra is described', () => {

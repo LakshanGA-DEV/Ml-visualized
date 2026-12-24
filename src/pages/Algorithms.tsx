@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { ALGO_INFO, FAMILIES } from '../content/families'
 import { ALGOS, IN_ORDER } from '../engine/registry'
+import { Icon } from '../ui/icons'
 
 export default function Algorithms() {
   const [sp, setSp] = useSearchParams(), family = sp.get('family') ?? '', q = sp.get('q') ?? ''
@@ -11,7 +12,7 @@ export default function Algorithms() {
   const list = IN_ORDER.filter(a => (!family || ALGO_INFO[a.id].family === family) && words.every(w => `${a.name} ${a.topics.join(' ')} ${ALGO_INFO[a.id].blurb} ${ALGO_INFO[a.id].family}`.toLowerCase().includes(w)))
   return (
     <>
-      <div className="page-title"><h1>Algorithms</h1><p>{ALGOS.length} step-by-step visualizers. Pick one, press play, then change its settings or feed it your own data.</p></div>
+      <div className="page-title with-side"><div><h1>Algorithms</h1><p>{ALGOS.length} step-by-step visualizers. Pick one, press play, then change its settings or feed it your own data.</p></div><Link className="btn" to="/showcase"><Icon name="start" size={16} />Watch the concept tours</Link></div>
       <div className="filters">
         <div className="chips" role="group" aria-label="Family">
           <button className="chip" aria-pressed={!family} onClick={() => set('family', '')}>All</button>

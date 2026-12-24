@@ -2,6 +2,8 @@
 // - If a run hangs (huge input, extreme settings) the worker is killed and replaced.
 // - While a run is in flight, newer requests replace older queued ones, so dragging a
 //   slider never builds up a backlog of stale work.
+// - Work where every request counts (the panels of a concept tour) goes through enqueue(): one after another, behind
+//   any run() that is waiting. It never replaces a run() and is never replaced by one. A job can leave the line again.
 // - Benchmarks use their own worker so they never delay the visualizer.
 import type { ExpInput, ExpResult } from '../engine/experiments'
 import type { AnyData, Params, Trace } from '../engine/types'
@@ -15,11 +17,12 @@ const RUN_TIMEOUT = 8000
 const BENCH_TIMEOUT = 15000
 const EXPERIMENT_TIMEOUT = 90000
 
-class EngineClient {
+export class EngineClient {
   private worker: Worker | null = null
   private pending = new Map<number, Pending>()
   private next = 1
   private queued: Queued | null = null
+  private line: Queued[] = []
   private busy = false
 
   private get w(): Worker {
@@ -66,9 +69,10 @@ class EngineClient {
   }
 
   private pump() {
-    if (this.busy || !this.queued) return
-    const job = this.queued
-    this.queued = null
+    if (this.busy) return
+    const job = this.queued ?? this.line.shift()
+    if (!job) return
+    if (job === this.queued) this.queued = null
     this.busy = true
     this.send(job.payload, job.timeout)
       .then(job.resolve, job.reject)
@@ -77,6 +81,18 @@ class EngineClient {
 
   run(algoId: string, data: AnyData | undefined, params: Params, seed?: number): Promise<Trace> {
     return this.latest<Trace>({ type: 'run', algoId, data, params, seed }, RUN_TIMEOUT)
+  }
+
+  /** Like run(), but no request replaces another: jobs wait in line and give way to a waiting run(). `signal` takes a job out of the line. */
+  enqueue(algoId: string, data: AnyData | undefined, params: Params, seed?: number, signal?: AbortSignal): Promise<Trace> {
+    return new Promise<Trace>((resolve, reject) => {
+      const job: Queued = { payload: { type: 'run', algoId, data, params, seed }, timeout: RUN_TIMEOUT, resolve, reject }
+      const leave = () => { const i = this.line.indexOf(job); if (i >= 0) { this.line.splice(i, 1); reject(new Superseded()) } } // a job that already runs is allowed to finish
+      if (signal?.aborted) { reject(new Superseded()); return }
+      signal?.addEventListener('abort', leave, { once: true })
+      this.line.push(job)
+      this.pump()
+    })
   }
 
   bench(algoId: string, params: Params, onPoint: (n: number, ms: number) => void): Promise<boolean> {

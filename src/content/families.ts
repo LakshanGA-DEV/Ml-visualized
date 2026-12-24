@@ -92,6 +92,7 @@ export const ALGO_INFO: Record<string, { family: Family; blurb: string }> = Obje
     gridsearch: 'Try settings on a grid or at random.',
     bayesopt: 'Let a surrogate pick the next trial.',
     seeds: 'See results change with the random seed.',
+    tracking: 'Log data, settings and seed, then repeat the run.',
     reckit: 'Grade a ranked list of recommendations.',
     fairness: 'Compare error rates between groups.',
   }),
@@ -106,6 +107,10 @@ export const ALGO_INFO: Record<string, { family: Family; blurb: string }> = Obje
   }),
   ...F('Big ideas', {
     venn: 'Place DL inside ML inside AI.',
+    supervised: 'Study with the answers, then face new questions.',
+    unsup: 'Look for groups, directions and rare points without answers.',
+    regcls: 'Ask how much, or ask which one.',
+    knobs: 'You set the knob; fit() finds the weights.',
     paradigms: 'Compare five kinds of feedback.',
     framing: 'Let the cost of mistakes choose the model.',
     sampling: 'See why more biased data does not help.',

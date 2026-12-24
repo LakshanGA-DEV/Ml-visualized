@@ -36,7 +36,7 @@ from sklearn.model_selection import PredefinedSplit, TimeSeriesSplit, cross_val_
 from sklearn.multiclass import OneVsOneClassifier, OneVsRestClassifier
 from sklearn.multioutput import MultiOutputRegressor, RegressorChain
 from sklearn.naive_bayes import GaussianNB, MultinomialNB
-from sklearn.neighbors import KNeighborsClassifier, KNeighborsRegressor
+from sklearn.neighbors import KNeighborsClassifier, KNeighborsRegressor, NearestNeighbors
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.semi_supervised import LabelSpreading
@@ -292,6 +292,27 @@ for s0 in cell:
         A.append(row)
         bb.append(-rew)
 out["mdp"] = linprog(np.ones(len(cell)), A, bb, bounds=(None, None)).x[ix[tuple(G["start"])]]
+
+# the concept visualizers
+S = I["supervised"]
+X, y = np.array([[q["x"], q["y"]] for q in S["pts"]]), np.array([q["label"] for q in S["pts"]])
+out["supervised"] = LogisticRegression(**exact).fit(X[S["known"]], y[S["known"]]).score(X[S["fresh"]], y[S["fresh"]])
+h, marks = np.array([[q["h"]] for q in I["marks"]]), np.array([q["mark"] for q in I["marks"]])
+line, clf1 = LinearRegression().fit(h, marks), LogisticRegression(**exact).fit(h, marks >= 40)
+out["regcls"] = {"slope": line.coef_[0], "intercept": line.intercept_, "mae": mean_absolute_error(marks, line.predict(h)), "p": clf1.predict_proba([[4.5]])[0, 1], "acc": clf1.score(h, marks >= 40)}
+x, y = np.array([q["x"] for q in I["knobs"]]), np.array([q["y"] for q in I["knobs"]])
+lo, hi = x.min() - .12 * (x.max() - x.min()), x.max() + .12 * (x.max() - x.min())
+Z, va = ((x - lo) / (hi - lo) * 2 - 1)[:, None] ** np.arange(1, 10), np.arange(len(x)) % 3 == 1
+out["knobs"] = []
+for a in (1000, 10, 1, .1, .01, .001):
+    m = Ridge(alpha=a, solver="svd").fit(Z[~va], y[~va])
+    out["knobs"].append({"alpha": a, "largest": np.abs(m.coef_).max(), "train": mean_squared_error(y[~va], m.predict(Z[~va])), "val": mean_squared_error(y[va], m.predict(Z[va]))})
+S = I["log"]
+X, y = np.array([[q["x"], q["y"]] for q in S["pts"]]), np.array([q["label"] for q in S["pts"]])
+out["log"] = {k: KNeighborsClassifier(k).fit(X[S["known"]], y[S["known"]]).score(X[S["fresh"]], y[S["fresh"]]) for k in (1, 5, 15)}
+X = np.array([[q["x"], q["y"]] for q in out["blobs"]["data"]])
+far = NearestNeighbors(n_neighbors=6).fit(X).kneighbors(X)[0][:, 5]
+out["unsup"] = {"share": PCA(1).fit(X).explained_variance_ratio_[0], "inertia": KMeans(3, n_init=50, random_state=0).fit(X).inertia_, "rare": np.argsort(-far)[:4].tolist()}
 
 # the Experiments page: the same folds on real datasets
 sc = lambda m: make_pipeline(StandardScaler(), m)

@@ -13,6 +13,8 @@ export const MODULES: Module[] = [
   { id: "M07", name: "Evaluation and reliability", range: "M066–M075", blurb: "Metrics, validation schemes and explaining models." },
   { id: "M08", name: "Advanced", range: "M076–M085", blurb: "Time, recommendations, drift, RL, causality and fairness." },
 ]
+/** Accent colour of each module, in the same order. */
+export const MODULE_HUES = ['cyan', 'teal', 'blue', 'pink', 'red', 'green', 'amber', 'violet']
 const LAST = [12, 24, 36, 48, 56, 65, 75, 85] // last topic number of each module
 const T = (code: string, title: string, syntax: string, intuition: string): Topic => ({ code, title, syntax, intuition, module: MODULES[LAST.findIndex(n => +code.slice(1) <= n)].id })
 

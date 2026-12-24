@@ -1,12 +1,11 @@
 import { useEffect } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { MODULES, TOPICS } from '../content/topics'
+import { MODULE_HUES, MODULES, TOPICS } from '../content/topics'
 import { dayKey, topicProgress, useStore, type Status } from '../store'
 import { Icon } from '../ui/icons'
 import { Ring } from '../ui/Shell'
 
 const LABEL: Record<Status, string> = { new: 'Not started', learning: 'Learning', mastered: 'Mastered' }
-const HUES = ['cyan', 'teal', 'blue', 'pink', 'red', 'green', 'amber', 'violet']
 
 export default function Learn() {
   const [sp, setSp] = useSearchParams(), show = sp.get('show') ?? 'all'
@@ -30,8 +29,8 @@ export default function Learn() {
         if (!ts.length) return null
         const pc = Math.round(all.reduce((s, t) => s + st[t.code].percent, 0) / all.length)
         return (
-          <section key={m.id} className={`module h-${HUES[i]}`}>
-            <div className="mod-head"><Ring value={pc} size={52} w={5}><small>{pc}%</small></Ring><div><h2>{m.name}</h2><p>{m.blurb} <span className="muted">{m.range}, {all.filter(t => st[t.code].status === 'mastered').length} of {all.length} mastered</span></p></div></div>
+          <section key={m.id} className={`module h-${MODULE_HUES[i]}`}>
+            <div className="mod-head"><Ring value={pc} size={52} w={5}><small>{pc}%</small></Ring><div><h2>{m.name}</h2><p>{m.blurb} <span className="muted">{m.range}, {all.filter(t => st[t.code].status === 'mastered').length} of {all.length} mastered</span></p></div><Link className="btn sm mod-tour" to={`/showcase/${m.id}`} aria-label={`Watch the ${m.name} tour`}><Icon name="start" size={15} />Watch the tour</Link></div>
             <div className="topics">
               {ts.map(t => (
                 <Link key={t.code} to={`/learn/${t.code}`} className={`topic s-${st[t.code].status}`}>
