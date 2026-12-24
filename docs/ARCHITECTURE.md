@@ -25,7 +25,7 @@ user changes a slider
   → usePlayer() replays frames; stickyPanels() reuses the last picture for frames without panels
 ```
 
-If the watchdog fires, the worker is terminated and recreated, and the UI tells you how to make the run smaller. A run can never lock the tab. Complexity benchmarks run in a second worker, so measuring never delays the visualiser.
+If the watchdog fires, the worker is terminated and recreated, and the UI tells you how to make the run smaller. A run can never lock the tab. Complexity benchmarks and experiments run in a second worker, so measuring never delays the visualizer. Experiments send one partial result per model and can be stopped.
 
 When settings change while you are looking at the final step, the new run opens on its final step too; otherwise it restarts and autoplays (unless the system asks for reduced motion).
 
@@ -35,7 +35,7 @@ When settings change while you are looking at the final step, the new run opens 
 |---|---|
 | `Algo` | id, name, topic codes, data kind, params, presets, pseudo-code lines, `run`, `complexity` |
 | `Frame` | `line` (1-based code line), `note`, `vars`, optional table `row`, `panels` |
-| `Panel` | `plane`, `tree`, `heat`, `grid`, `bars`, `dendro`, `table` |
+| `Panel` | `plane`, `tree`, `net`, `heat`, `grid`, `bars`, `dendro`, `table` |
 | `Rec` | lazy frame recorder with a cap of 900 frames; `on = false` for benchmarks |
 | `Complexity` | Big-O strings, a growth model `n → cost`, benchmark sizes and a data generator |
 
@@ -53,49 +53,62 @@ Frames are built lazily (`rec.f(() => ({ ... }))`), so benchmarks run the identi
 - `Bars`: horizontal bars with a zero baseline (handles negative coefficients).
 - `Heat`: sequential, diverging or class colouring, with optional per-cell text.
 - `Tree` / `Dendro`: tidy tree layout and dendrogram with cut line.
-- `Grid`: value-shaded grid world with policy arrows; a ♞ marks the agent.
+- `Grid`: value-shaded grid world with policy arrows; a gold ball marks the agent.
 - `Table`: highlighted rows and cells.
+- `Net`: a small neural network; line width is the size of a weight, colour its sign.
 
-SVGs measure their container (`useWidth`) and draw at true pixel width, so text stays readable on phones.
+SVGs measure their container (`useWidth`) and draw at true pixel width, so text stays readable on phones. `fitHeight` gives each picture a height that leaves room for the note and the controls. `Stage` arranges one, two or three pictures and always sits on its own lit surface (`--stage-1`, `--stage-2`, `--panel`, `--plot`), clearly apart from the page.
 
-The categorical palette was checked with a colour-vision-deficiency validator against the `#141a2e` surface. The first three slots pass all-pairs; slots 4 and 5 always carry a distinct shape.
+Classes use both a colour and a shape. The interface colours are defined once at the top of `styles/app.css`.
 
-## 5. Adding a visualiser
+## 5. Lessons
 
-1. Write an `Algo` in the right `src/engine/algorithms/*.ts` file. Export it; the registry picks up every exported `Algo`.
-2. List the topic codes it teaches in `topics`; the first code is where the Problem Lab links.
+Each topic has two files:
+
+- `src/content/lessons/M0xx.md`: ten fixed headings and a quiz (`?` question, `-` wrong, `*` right, `>` explanation). `lessons.ts` reads it and `components/Markdown.tsx` draws it.
+- `src/content/python/M0xx.py`: the script. Lines after `# --- checks` assert the numbers quoted in the text and are not shown.
+
+`scripts/run_lessons.py` runs every script and stores what it prints in `src/content/outputs.json`. With `--check` it fails if any output changed.
+
+## 6. Progress and reviews (src/store.ts)
+
+`progress` holds the four mastery ticks, `study` what the app noticed (read, watched, best quiz, review level and date), `activity` the steps per day. `nextReview` moves a topic through 1, 3, 7, 21 and 60 days. Answering early improves the score but does not skip a level; a weak quiz goes back to the first level. `restore` merges a backup so that work from either side is kept.
+
+## 7. Adding a visualizer
+
+1. Write an `Algo` in the right `src/engine/algorithms/*.ts` file and export it; the registry picks it up.
+2. List the topic codes it teaches in `topics`, the main one first, and describe it in `src/content/families.ts`.
 3. Record frames with `rec.f(() => ({ line, note, vars, row, panels }))`. Keep `row.length === columns.length`.
 4. Add presets (seeded generators) and a `complexity` block. Use `sizes: []` when a benchmark would be meaningless.
-5. If scikit-learn or SciPy has the same algorithm, add it to `tests/reference/generate.py` and `tests/reference.test.ts`.
-6. `npm run check`: the smoke test runs every preset, checks line numbers, row widths and that no number is NaN or infinite.
+5. If a Python library has the same algorithm, add it to `tests/reference/generate.py` and `tests/reference.test.ts`. If not, test a property that must hold in `tests/theory.test.ts`.
+6. Run `npm run check`.
 
-## 6. Performance and quality guards
+## 8. Quality guards
 
 | Guard | Where |
 |---|---|
-| Same answers as scikit-learn, SciPy and pandas on shared data | `tests/reference.test.ts` |
-| Fixed bugs stay fixed | `tests/behaviour.test.ts` |
-| Every default trace < 500 KB and < 1 s to compute | `tests/robustness.test.ts` |
-| No crash, hang, NaN or ∞ on tiny, duplicate, one-class, huge-number or max-setting inputs | `tests/robustness.test.ts` |
-| Every page, every topic summary and every visualiser tab renders | `tests/render.test.tsx` |
-| KaTeX (~260 kB) loads only when a summary is opened; the topic page code is prefetched when you hover a square | `components/TeX.tsx`, `pages/Board.tsx` |
-| A broken panel shows a message instead of breaking the page | `PanelBoundary` in `viz/Panels.tsx` |
-| Muted text meets 4.5:1 contrast on every surface | `--chalk-3` in `styles/app.css` |
+| Same answers as scikit-learn, SciPy, statsmodels, pandas and XGBoost on shared data | `tests/reference.test.ts` |
+| Mathematical properties: gradients, decompositions, coverage, optimality | `tests/theory.test.ts` |
+| Fixed bugs stay fixed; review dates, streaks and backups | `tests/behaviour.test.ts` |
+| Default traces stay under 500 KB and 1 s; no crash, hang, NaN or infinity on difficult input | `tests/robustness.test.ts` |
+| Every page, lesson and picture renders | `tests/render.test.tsx` |
+| 85 complete lessons, valid formulas, one right answer per question, saved output for each script | `tests/content.test.ts` |
+| A broken picture shows a message instead of breaking the page | `PanelBoundary` in `viz/Panels.tsx` |
 
-## 7. Delivery workflow
+## 9. Delivery workflow
 
 ```
 feature branch → PR → GitHub Actions (npm ci, audit, lint, test, build)
              → merge to main → same checks → is Pages on? → upload dist → deploy to GitHub Pages
 ```
 
-`vite.config.ts` uses `base: './'` and the router uses hash URLs, so the built site works under any Pages path.
+`vite.config.ts` uses `base: './'` and the router uses hash URLs, so the built site works under any path.
 
-## 8. Known limits
+## 10. Known limits
 
-- Visualisers favour small, readable inputs: up to 400 points, 600 values, 60 table rows.
-- Some advanced topics use simplified from-scratch versions (see README). The summaries give the real library syntax.
-- Progress lives in `localStorage`, so it is per browser and per device. Backup and restore move it by hand.
-- The main thread also loads the engine registry (for parameter and preset metadata), so engine code ships twice: once in the page chunk and once in the worker. Splitting metadata from run code would remove the duplicate.
-- 22 of the 58 visualisers have a reference library check; the rest rely on the general tests.
+- Visualizers favour small, readable inputs: up to 400 points, 600 values, 60 table rows. Larger datasets belong on the Experiments page.
+- 46 of the 79 visualizers are compared with a reference library. The others are covered by the theory and robustness tests.
+- Python does not run inside the app. Lessons show saved output; the notebooks run in Jupyter or Colab.
+- Progress lives in `localStorage`, so it is per browser. Backup and restore move it by hand.
+- The engine is loaded twice, on the page (for names and settings) and in the worker (to compute).
 - The drawing pad needs a pointer. Pasting CSV is the keyboard route to the same data.

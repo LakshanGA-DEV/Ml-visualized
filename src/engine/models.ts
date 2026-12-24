@@ -129,6 +129,42 @@ export function logisticClassifier(X: number[][], y: number[], nClasses: number,
   return x => argmax(linearScores(W, x))
 }
 
+// ---------- support vector machine ----------
+export interface SmoState { al: number[]; E: number[]; i: number; j: number; gap: number; it: number }
+/**
+ * Sequential minimal optimisation with the maximal violating pair, the rule LIBSVM is built on.
+ * K is the kernel matrix, y holds ±1. `onStep` sees every update.
+ */
+export function smo(K: number[][], y: number[], C: number, onStep?: (s: SmoState) => void, tol = 1e-3, limit = 20000) {
+  const n = y.length, al: number[] = new Array(n).fill(0), E = y.map(v => -v)
+  const up = (i: number) => (y[i] > 0 ? al[i] < C : al[i] > 0), down = (i: number) => (y[i] > 0 ? al[i] > 0 : al[i] < C)
+  const pair = () => {
+    let i = -1, j = -1
+    for (let t = 0; t < n; t++) { if (up(t) && (i < 0 || E[t] < E[i])) i = t; if (down(t) && (j < 0 || E[t] > E[j])) j = t }
+    return { i, j, gap: i < 0 || j < 0 ? 0 : E[j] - E[i] }
+  }
+  const bias = () => {
+    let s = 0, m = 0
+    for (let i = 0; i < n; i++) if (al[i] > 1e-8 * C && al[i] < C * (1 - 1e-8)) { s += E[i]; m++ }
+    if (m) return -s / m
+    const { i, j } = pair()
+    return i < 0 || j < 0 ? 0 : -(E[i] + E[j]) / 2
+  }
+  let it = 0, gap = Infinity
+  while (it < limit) {
+    const s = pair()
+    gap = s.gap
+    if (gap < tol) break
+    const { i, j } = s, eta = Math.max(1e-12, K[i][i] + K[j][j] - 2 * K[i][j])
+    const t = Math.min(gap / eta, y[i] > 0 ? C - al[i] : al[i], y[j] > 0 ? al[j] : C - al[j])
+    al[i] = Math.min(C, Math.max(0, al[i] + y[i] * t)); al[j] = Math.min(C, Math.max(0, al[j] - y[j] * t))
+    for (let q = 0; q < n; q++) E[q] += t * (K[i][q] - K[j][q])
+    it++
+    onStep?.({ al, E, i, j, gap, it })
+  }
+  return { al, bias, it, gap, done: it < limit }
+}
+
 // ---------- k nearest neighbours ----------
 export function knnPredict(train: Pt[], x: number, y: number, k: number): number {
   const near = train.map(p => ({ p, d: dist2(p.x, p.y, x, y) })).sort((a, b) => a.d - b.d).slice(0, k)
@@ -213,29 +249,42 @@ function leafValue(y: number[], idx: number[], crit: Criterion, nClasses = 2, w?
 
 interface Split { feat: number; thr: number; gain: number; left: number[]; right: number[]; impL: number; impR: number }
 
+/** Best threshold over the given features: sort once per feature, then update running totals. O(d · n log n). */
 function bestSplit(X: number[][], y: number[], idx: number[], o: TreeOpts, feats?: number[]): Split | null {
-  const minLeaf = o.minLeaf ?? 1
-  const parent = impurity(y, idx, o.criterion, o.nClasses, o.weights)
-  // children count by total sample weight, not by head count, or boosting would ignore its own weights
-  const mass = (ids: number[]) => (o.weights ? ids.reduce((s, i) => s + (o.weights as number[])[i], 0) : ids.length)
-  const total = mass(idx)
-  const d = X[0].length
-  const featList = feats ?? Array.from({ length: d }, (_, j) => j)
-  let best: Split | null = null
-  for (const f of featList) {
-    const vals = Array.from(new Set(idx.map(i => X[i][f]))).sort((a, b) => a - b)
-    for (let t = 0; t < vals.length - 1; t++) {
-      const thr = (vals[t] + vals[t + 1]) / 2
-      const left: number[] = [], right: number[] = []
-      for (const i of idx) (X[i][f] <= thr ? left : right).push(i)
-      if (left.length < minLeaf || right.length < minLeaf) continue
-      const impL = impurity(y, left, o.criterion, o.nClasses, o.weights)
-      const impR = impurity(y, right, o.criterion, o.nClasses, o.weights)
-      const gain = parent - (mass(left) * impL + mass(right) * impR) / total
-      if (!best || gain > best.gain + 1e-12) best = { feat: f, thr, gain, left, right, impL, impR }
+  const minLeaf = o.minLeaf ?? 1, n = idx.length, k = o.nClasses ?? 2, mse = o.criterion === 'mse', W = o.weights
+  const parent = impurity(y, idx, o.criterion, k, W)
+  const wt = (i: number) => (W ? W[i] : 1)
+  let total = 0, mid = 0
+  for (const i of idx) { total += wt(i); mid += wt(i) * y[i] }
+  mid /= total // centring keeps the running squares accurate
+  // impurity from running totals: class weights for gini and entropy; sum and sum of squares for mse
+  const measure = (a: number[], w: number) => {
+    if (w <= 0) return 0
+    if (mse) return Math.max(0, a[1] / w - (a[0] / w) ** 2)
+    let r = o.criterion === 'gini' ? 1 : 0
+    for (const c of a) { const q = c / w; if (o.criterion === 'gini') r -= q * q; else if (c > 0) r -= q * Math.log2(q) }
+    return r
+  }
+  const add = (a: number[], i: number, sign: number) => { const w = sign * wt(i); if (mse) { const v = y[i] - mid; a[0] += w * v; a[1] += w * v * v } else a[y[i]] += w }
+  const size = mse ? 2 : k, all = new Array(size).fill(0)
+  for (const i of idx) add(all, i, 1)
+  let best: { f: number; thr: number; gain: number; cut: number; order: number[]; impL: number; impR: number } | null = null
+  for (const f of feats ?? Array.from({ length: X[0].length }, (_, q) => q)) {
+    const order = idx.slice().sort((a, b) => X[a][f] - X[b][f]), L = new Array(size).fill(0), R = all.slice()
+    let wl = 0
+    for (let c = 1; c < n; c++) {
+      const i = order[c - 1]
+      add(L, i, 1); add(R, i, -1); wl += wt(i)
+      const a = X[i][f], b = X[order[c]][f]
+      if (a === b || c < minLeaf || n - c < minLeaf) continue
+      const impL = measure(L, wl), impR = measure(R, total - wl), gain = parent - (wl * impL + (total - wl) * impR) / total
+      if (!best || gain > best.gain + 1e-12) best = { f, thr: (a + b) / 2, gain, cut: c, order, impL, impR }
     }
   }
-  return best
+  if (!best) return null
+  const { f, thr } = best, left: number[] = [], right: number[] = []
+  for (const i of idx) (X[i][f] <= thr ? left : right).push(i)
+  return { feat: f, thr, gain: best.gain, left, right, impL: best.impL, impR: best.impR }
 }
 
 export function buildTree(X: number[][], y: number[], o: TreeOpts, idx?: number[], depth = 0, id = 'r'): TreeNode {

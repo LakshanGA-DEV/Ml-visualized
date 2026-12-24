@@ -1,6 +1,6 @@
 import { blobs, moons, rings, twoClassOverlap, xor } from '../datasets'
 import { argmax, dist2, extent, mean, r, range, regionGrid, rng, sigmoid, variance } from '../math'
-import { autoScaler, binaryLabels, buildTree, labels, linearScores, logisticFit, logisticProba, nClassesOf, predictTree, SCALE_NOTE, softmaxFit, softmaxOf, toXY, type TreeNode } from '../models'
+import { autoScaler, binaryLabels, buildTree, labels, linearScores, logisticFit, logisticProba, nClassesOf, predictTree, SCALE_NOTE, smo, softmaxFit, softmaxOf, toXY, type TreeNode } from '../models'
 import { boundary, classLegend, fmt, plus, pts2scene } from '../scene'
 import { FAINT, type Algo, type PlanePanel, type PPath, type Pt, type XY } from '../types'
 import { toVisualTree } from './regression'
@@ -364,43 +364,27 @@ export const svm: Algo = {
     const X = toXY(pts).map(sc.apply), y = bin.y.map(v => (v ? 1 : -1)), n = X.length, C = +p.C, gm = +p.gamma
     const K = (a: number[], b: number[]) => (p.kernel === 'rbf' ? Math.exp(-gm * ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2)) : p.kernel === 'poly' ? (a[0] * b[0] + a[1] * b[1] + 1) ** 2 : a[0] * b[0] + a[1] * b[1])
     const Km = X.map(a => X.map(b => K(a, b)))
-    const al: number[] = new Array(n).fill(0), E = y.map(v => -v)
-    let b = 0
+    let al: number[] = new Array(n).fill(0), b = 0
     const isSV = (i: number) => al[i] > 1e-8 * C
     const f = (x: number[]) => { let s = b; for (let i = 0; i < n; i++) if (al[i] > 0) s += al[i] * y[i] * K(X[i], x); return s }
-    const up = (i: number) => (y[i] > 0 ? al[i] < C : al[i] > 0), down = (i: number) => (y[i] > 0 ? al[i] > 0 : al[i] < C)
-    const pair = () => {
-      let i = -1, j = -1
-      for (let t = 0; t < n; t++) { if (up(t) && (i < 0 || E[t] < E[i])) i = t; if (down(t) && (j < 0 || E[t] > E[j])) j = t }
-      return { i, j, gap: i < 0 || j < 0 ? 0 : E[j] - E[i] }
-    }
-    const offset = () => { const free = range(n).filter(i => al[i] > 1e-8 * C && al[i] < C * (1 - 1e-8)); if (free.length) return -mean(free.map(i => E[i])); const { i, j } = pair(); return i < 0 || j < 0 ? 0 : -(E[i] + E[j]) / 2 }
     const count = () => range(n).filter(isSV).length
     const scene = (hi: number[] = []): PlanePanel => {
-      b = offset()
       const grid = regionGrid(e.x, e.y, (a, c) => { const v = f(sc.apply([a, c])); return (v >= 0 ? 1 : 0) + (Math.abs(v) < 1 ? FAINT : 0) }, 40, 28)
       return { kind: 'plane', x: e.x, y: e.y, legend: [...classLegend(2), { tone: 'muted', label: 'paler shade: inside the margin' }], region: { ...grid, o: 0.24 }, points: pts.map((pt, i) => ({ x: pt.x, y: pt.y, c: y[i] > 0 ? 1 : 0, r: isSV(i) ? 6 : 4, ring: hi.includes(i) ? 'accent' : isSV(i) ? 'ink' : undefined })) }
     }
     rec.f(() => ({ line: 1, note: `All alphas start at zero. Kernel: ${p.kernel}. Ringed points will become support vectors.${bin.note}${sc.on ? SCALE_NOTE : ''}`, panels: [scene()] }))
-    let it = 0, gap = Infinity
-    const LIMIT = 20000
-    while (it < LIMIT) {
-      const s = pair()
-      gap = s.gap
-      if (gap < 1e-3) break
-      const { i, j } = s, eta = Math.max(1e-12, Km[i][i] + Km[j][j] - 2 * Km[i][j])
-      const room = Math.min(y[i] > 0 ? C - al[i] : al[i], y[j] > 0 ? al[j] : C - al[j]), t = Math.min(gap / eta, room)
-      al[i] = Math.min(C, Math.max(0, al[i] + y[i] * t)); al[j] = Math.min(C, Math.max(0, al[j] - y[j] * t))
-      for (let q = 0; q < n; q++) E[q] += t * (Km[i][q] - Km[j][q])
-      it++
-      if (it <= 30 || (it <= 300 && it % 10 === 0) || (it <= 3000 && it % 200 === 0) || it % 4000 === 0) {
-        const sv = count(), ai = al[i], aj = al[j], k = it
-        rec.f(() => { const panel = scene([i, j]); return { line: 7, note: `Update ${k}: points ${i} and ${j} break the optimality conditions the most (gap ${fmt(gap, 3)}). New alphas ${fmt(ai)} and ${fmt(aj)}. ${sv} support vector(s) so far.`, vars: { i, j, gap: fmt(gap, 3), [`alpha_${i}`]: fmt(ai), [`alpha_${j}`]: fmt(aj), b: fmt(b), SVs: sv }, row: [k, `${i}, ${j}`, fmt(gap, 3), fmt(ai), fmt(aj), sv], panels: [panel] } })
-      }
-    }
-    b = offset()
+    const { al: alphas, bias, it, gap, done } = smo(Km, y, C, ({ al: now, E, i, j, gap: g, it: k }) => {
+      if (!rec.on || !(k <= 30 || (k <= 300 && k % 10 === 0) || (k <= 3000 && k % 200 === 0) || k % 4000 === 0)) return
+      al = now
+      // the bias of this moment: average over free vectors, or halfway between the two violators
+      const free = range(n).filter(q => al[q] > 1e-8 * C && al[q] < C * (1 - 1e-8))
+      b = -(free.length ? mean(free.map(q => E[q])) : (E[i] + E[j]) / 2)
+      const sv = count(), ai = al[i], aj = al[j], bb = b, panel = scene([i, j])
+      rec.f(() => ({ line: 7, note: `Update ${k}: points ${i} and ${j} break the optimality conditions the most (gap ${fmt(g, 3)}). New alphas ${fmt(ai)} and ${fmt(aj)}. ${sv} support vector(s) so far.`, vars: { i, j, gap: fmt(g, 3), [`alpha_${i}`]: fmt(ai), [`alpha_${j}`]: fmt(aj), b: fmt(bb), SVs: sv }, row: [k, `${i}, ${j}`, fmt(g, 3), fmt(ai), fmt(aj), sv], panels: [panel] }))
+    })
+    al = alphas; b = bias()
     const sv = count(), acc = mean(X.map((x, i) => ((f(x) >= 0 ? 1 : -1) === y[i] ? 1 : 0)))
-    rec.f(() => ({ line: 9, note: `${it < LIMIT ? `Optimal after ${it} updates (largest violation ${fmt(gap, 4)})` : `Stopped after ${it} updates`} with ${sv} support vectors. Only they define the boundary; deleting any other point changes nothing.`, vars: { b: fmt(b), SVs: sv, accuracy: `${fmt(acc * 100, 1)}%` }, panels: [scene()] }))
+    rec.f(() => ({ line: 9, note: `${done ? `Optimal after ${it} updates (largest violation ${fmt(gap, 4)})` : `Stopped after ${it} updates`} with ${sv} support vectors. Only they define the boundary; deleting any other point changes nothing.`, vars: { b: fmt(b), SVs: sv, accuracy: `${fmt(acc * 100, 1)}%` }, panels: [scene()] }))
     return { headline: `${sv} support vectors, training accuracy ${fmt(acc * 100, 1)}%`, metrics: { 'support vectors': sv, accuracy: `${fmt(acc * 100, 1)}%`, b: fmt(b), updates: it }, columns: ['update', 'pair', 'gap', 'alpha_i', 'alpha_j', 'SVs'] }
   },
   complexity: { time: 'O(n²) to O(n³)', space: 'O(n²) kernel matrix', note: 'Kernel SVMs get slow past tens of thousands of rows.', model: n => n * n, sizes: [50, 100, 150, 200, 300], gen: (n, s) => blobs(n, 2, s, 1.6) },

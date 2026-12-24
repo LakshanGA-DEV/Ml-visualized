@@ -1,8 +1,8 @@
 {
   "name": "ml-visualized",
-  "version": "1.2.0",
+  "version": "2.0.0",
   "license": "MIT",
-  "description": "Python-Tutor-style visualizer for 85 machine learning topics",
+  "description": "85 machine learning lessons with step-by-step visualizers, a model lab and a progress tracker",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
@@ -30,8 +30,8 @@
   },
   "homepage": "https://github.com/LakshanGA-DEV/ml-visualized#readme",
   "dependencies": {
+    "@fontsource-variable/figtree": "^5.3.1",
     "@fontsource/jetbrains-mono": "^5.3.1",
-    "@fontsource/schibsted-grotesk": "^5.3.1",
     "d3-scale": "^4.0.3",
     "katex": "^0.19.1",
     "react": "^19.3.1",

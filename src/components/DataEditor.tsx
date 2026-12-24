@@ -13,7 +13,7 @@ const HELP: Record<string, string> = {
   ratings: 'One user per line, one item per column, ratings 1–5. Leave unknown ratings empty or write ?.',
 }
 
-/** Lets you replace the preset with your own problem, then sends it back to the visualiser. */
+/** Lets you replace the preset with your own problem, then sends it back to the visualizer. */
 export default function DataEditor({ algo, current, onUse }: { algo: Algo; current: AnyData; onUse: (d: AnyData) => void }) {
   const kind = algo.data
   const initialText = () => {
@@ -33,7 +33,7 @@ export default function DataEditor({ algo, current, onUse }: { algo: Algo; curre
 
   if (kind === 'none') return (
     <div className="card" style={{ padding: 16 }}>
-      <p style={{ margin: 0 }}>This visualiser builds its own example so the idea stays clear. Change its settings on the Visualize tab instead; text settings (like the message to classify) accept your own input.</p>
+      <p style={{ margin: 0 }}>This visualizer builds its own example so the idea stays clear. Change its settings on the Visualize tab instead; text settings (like the message to classify) accept your own input.</p>
     </div>
   )
 

@@ -1,8 +1,8 @@
 """Build reference.json: small datasets plus the answers scikit-learn, SciPy and pandas give.
 
-tests/reference.test.ts runs the TypeScript visualisers on the same data and compares.
+tests/reference.test.ts runs the TypeScript visualizers on the same data and compares.
 
-    pip install -r tests/reference/requirements.txt
+    pip install -r scripts/requirements.txt
     EXPORT=1 npx vitest run tests/reference/internal.test.ts   # only after changing built-in data
     python tests/reference/generate.py
 """
@@ -28,14 +28,15 @@ from sklearn.gaussian_process import GaussianProcessRegressor
 from sklearn.gaussian_process.kernels import RBF
 from sklearn.feature_extraction.text import CountVectorizer
 from sklearn.impute import KNNImputer, SimpleImputer
+from sklearn.dummy import DummyClassifier
 from sklearn.linear_model import ElasticNet, LinearRegression, LogisticRegression, Ridge
 from sklearn.metrics import (average_precision_score, f1_score, log_loss, mean_absolute_error, mean_squared_error,
                              ndcg_score, precision_score, r2_score, recall_score, roc_auc_score, silhouette_score)
-from sklearn.model_selection import TimeSeriesSplit
+from sklearn.model_selection import PredefinedSplit, TimeSeriesSplit, cross_val_score
 from sklearn.multiclass import OneVsOneClassifier, OneVsRestClassifier
 from sklearn.multioutput import MultiOutputRegressor, RegressorChain
 from sklearn.naive_bayes import GaussianNB, MultinomialNB
-from sklearn.neighbors import KNeighborsClassifier
+from sklearn.neighbors import KNeighborsClassifier, KNeighborsRegressor
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.semi_supervised import LabelSpreading
@@ -291,6 +292,18 @@ for s0 in cell:
         A.append(row)
         bb.append(-rew)
 out["mdp"] = linprog(np.ones(len(cell)), A, bb, bounds=(None, None)).x[ix[tuple(G["start"])]]
+
+# the Experiments page: the same folds on real datasets
+sc = lambda m: make_pipeline(StandardScaler(), m)
+clf = {"c-base": DummyClassifier(), "c-logreg": sc(LogisticRegression(**exact)), "c-knn": sc(KNeighborsClassifier(5)), "c-gnb": GaussianNB(), "c-svm": sc(SVC())}
+reg = {"r-linear": LinearRegression(), "r-ridge": sc(Ridge(1)), "r-knn": sc(KNeighborsRegressor(10)), "r-tree": None}
+out["experiments"] = {}
+for name, models in (("iris", clf), ("cancer", clf), ("diabetes", reg)):
+    D = json.loads((Path(__file__).parents[2] / f"src/content/data/{name}.json").read_text())
+    out["experiments"][name] = {k: cross_val_score(m, np.array(D["X"]), np.array(D["y"]), cv=PredefinedSplit(I["folds"][name])).tolist() for k, m in models.items() if m}
+# equally good splits are broken at random, so keep every score the tree can reach in each fold
+D, folds = json.loads((Path(__file__).parents[2] / "src/content/data/diabetes.json").read_text()), PredefinedSplit(I["folds"]["diabetes"])
+out["experiments"]["diabetes_tree"] = np.array([cross_val_score(DecisionTreeRegressor(max_depth=3, min_samples_leaf=5, random_state=s), np.array(D["X"]), np.array(D["y"]), cv=folds) for s in range(20)]).T.tolist()
 
 path = Path(__file__).with_name("reference.json")
 path.write_text(json.dumps(out, default=float) + "\n")

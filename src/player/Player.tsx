@@ -1,10 +1,11 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { Frame, Panel, Trace } from '../engine/types'
+import { saveFile } from '../run'
 import { useStore } from '../store'
 
 const reducedMotion = () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 
-export function usePlayer(count: number, resetKey?: unknown) {
+export function usePlayer(count: number, resetKey?: unknown, autoplay = true) {
   const [i, setI] = useState(0)
   const [playing, setPlaying] = useState(false)
   const speed = useStore(s => s.speed) // frames per second, remembered between visits
@@ -15,8 +16,8 @@ export function usePlayer(count: number, resetKey?: unknown) {
   useEffect(() => {
     const s = snap.current
     if (!s.playing && s.count > 1 && s.i >= s.count - 1) { setI(Math.max(0, count - 1)); setPlaying(false) }
-    else { setI(0); setPlaying(count > 1 && !reducedMotion()) }
-  }, [count, resetKey])
+    else { setI(0); setPlaying(autoplay && count > 1 && !reducedMotion()) }
+  }, [count, resetKey, autoplay])
   useEffect(() => { snap.current = { i, playing, count } })
   useEffect(() => {
     if (!playing) return
@@ -32,12 +33,13 @@ export function usePlayer(count: number, resetKey?: unknown) {
 export type PlayerState = ReturnType<typeof usePlayer>
 
 /** Keyboard: space play/pause, arrows step, Home/End jump. Ignored while typing. */
-export function usePlayerKeys(pl: PlayerState, count: number) {
+export function usePlayerKeys(pl: PlayerState, count: number, on = true) {
   useEffect(() => {
+    if (!on) return
     const h = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return // leave browser shortcuts such as Cmd+← or Alt+← alone
       const t = e.target as HTMLElement
-      if (t.closest('input, textarea, select, [contenteditable], [role=tab]')) return
+      if (t.closest('input, textarea, select, [contenteditable], [role=tab], dialog, .popover')) return
       if (e.key === ' ' && !t.closest('button, a, tr')) { e.preventDefault(); pl.toggle() }
       else if (e.key === 'ArrowRight') { e.preventDefault(); pl.step(1) }
       else if (e.key === 'ArrowLeft') { e.preventDefault(); pl.step(-1) }
@@ -46,24 +48,24 @@ export function usePlayerKeys(pl: PlayerState, count: number) {
     }
     window.addEventListener('keydown', h)
     return () => window.removeEventListener('keydown', h)
-  }, [pl, count])
+  }, [pl, count, on])
 }
 
+const Glyph = ({ d }: { d: string }) => <svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor" aria-hidden="true"><path d={d} /></svg>
+const G = { first: 'M3 3h2.200v12H3zM15 3v12L6.200 9z', back: 'M13 3v12L4 9z', play: 'M5 2.800v12.400L15.200 9z', pause: 'M4.200 3h3.400v12H4.200zM10.400 3h3.400v12h-3.400z', next: 'M5 3v12l9-6z', last: 'M12.800 3H15v12h-2.200zM3 3v12l8.800-6z' }
 export function PlayerBar({ pl, count }: { pl: PlayerState; count: number }) {
   return (
-    <div className="card player" aria-label="Playback controls">
-      <button className="btn icon" onClick={() => pl.jump(0)} aria-label="First step" disabled={pl.i === 0}>⏮</button>
-      <button className="btn icon" onClick={() => pl.step(-1)} aria-label="Previous step" disabled={pl.i === 0}>◀</button>
-      <button className="btn primary icon" onClick={pl.toggle} aria-label={pl.playing ? 'Pause' : 'Play'} style={{ minWidth: 64 }}>{pl.playing ? 'Pause' : 'Play'}</button>
-      <button className="btn icon" onClick={() => pl.step(1)} aria-label="Next step" disabled={pl.i >= count - 1}>▶</button>
-      <button className="btn icon" onClick={() => pl.jump(count - 1)} aria-label="Last step" disabled={pl.i >= count - 1}>⏭</button>
-      <input className="scrub" type="range" min={0} max={Math.max(0, count - 1)} value={pl.i} onChange={e => pl.jump(+e.target.value)} aria-label="Scrub through steps" />
-      <span className="count">step {pl.i + 1} / {count}</span>
-      <label className="sr-only" htmlFor="speed">Speed</label>
-      <select id="speed" value={pl.speed} onChange={e => pl.setSpeed(+e.target.value)} aria-label="Speed">
-        {[0.5, 1, 2, 4, 8, 16].map(s => <option key={s} value={s}>{s} steps/s</option>)}
+    <div className="player" role="group" aria-label="Playback controls">
+      <button className="btn icon" onClick={() => pl.jump(0)} aria-label="First step" title="First step (Home)" disabled={pl.i === 0}><Glyph d={G.first} /></button>
+      <button className="btn icon" onClick={() => pl.step(-1)} aria-label="Previous step" title="Previous step (←)" disabled={pl.i === 0}><Glyph d={G.back} /></button>
+      <button className="btn primary play" onClick={pl.toggle} title="Space"><Glyph d={pl.playing ? G.pause : G.play} />{pl.playing ? 'Pause' : 'Play'}</button>
+      <button className="btn icon" onClick={() => pl.step(1)} aria-label="Next step" title="Next step (→)" disabled={pl.i >= count - 1}><Glyph d={G.next} /></button>
+      <button className="btn icon" onClick={() => pl.jump(count - 1)} aria-label="Last step" title="Last step (End)" disabled={pl.i >= count - 1}><Glyph d={G.last} /></button>
+      <input className="scrub" type="range" min={0} max={Math.max(0, count - 1)} value={pl.i} style={{ '--v': `${count > 1 ? (100 * pl.i) / (count - 1) : 0}%` } as CSSProperties} onChange={e => pl.jump(+e.target.value)} aria-label="Scrub through steps" />
+      <span className="count">{pl.i + 1} / {count}</span>
+      <select value={pl.speed} onChange={e => pl.setSpeed(+e.target.value)} aria-label="Playback speed">
+        {[0.5, 1, 2, 4, 8, 16].map(s => <option key={s} value={s}>{s} step{s === 1 ? '' : 's'}/s</option>)}
       </select>
-      <span className="kbd-hint"><kbd>Space</kbd> play or pause, <kbd>←</kbd> <kbd>→</kbd> step, <kbd>Home</kbd> <kbd>End</kbd> jump</span>
     </div>
   )
 }
@@ -89,7 +91,7 @@ export function CodePanel({ code, line, prevLine }: { code: string[]; line: numb
   // No scrollIntoView here: it scrolls the whole window on phones and makes playback jump.
   return (
     <div className="card">
-      <div className="card-title"><b>Code</b><span>gold arrow = line running now</span></div>
+      <div className="card-title"><b>Code</b><span>gold = the line running now</span></div>
       <div className="code" role="list" aria-label="Algorithm code">
         {code.map((l, k) => (
           <div key={k} role="listitem" className={`code-line${k + 1 === line ? ' cur' : ''}${k + 1 === prevLine && prevLine !== line ? ' prev' : ''}`} aria-current={k + 1 === line ? 'step' : undefined}>
@@ -129,9 +131,9 @@ export function StepTable({ trace, i, onJump }: { trace: Trace; i: number; onJum
     <div className="card">
       <div className="card-title">
         <b>Step table</b>
-        <span style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+        <span className="row-gap">
           {visible.length} of {rows.length} rows so far; click a row to jump there
-          <button className="btn ghost" style={{ padding: '2px 8px', fontSize: 12.5 }} onClick={() => downloadCSV(trace)}>Download CSV</button>
+          <button className="btn ghost sm" onClick={() => downloadCSV(trace)}>Download CSV</button>
         </span>
       </div>
       <div className="tbl-wrap" ref={ref}>
@@ -153,10 +155,7 @@ export function StepTable({ trace, i, onJump }: { trace: Trace; i: number; onJum
 function downloadCSV(trace: Trace) {
   const esc = (v: unknown) => { const s = String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s }
   const lines = [trace.columns ?? [], ...trace.frames.filter(f => f.row).map(f => f.row ?? [])].map(r => r.map(esc).join(','))
-  const url = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' }))
-  const a = Object.assign(document.createElement('a'), { href: url, download: `${trace.algoId}-steps.csv` })
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
+  saveFile(`${trace.algoId}-steps.csv`, lines.join('\n'), 'text/csv')
 }
 
 /** Frames may omit panels to mean "keep showing the previous picture". */

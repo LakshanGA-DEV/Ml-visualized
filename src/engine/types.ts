@@ -53,6 +53,8 @@ export interface PlanePanel {
   points?: PPoint[]
   texts?: PText[]
   legend?: LegendItem[]
+  /** axes that carry no meaning are drawn without numbers and grid lines */
+  bare?: 'y' | 'both'
 }
 
 export interface TreeNode { id: string; parent?: string; label: string; sub?: string; tone?: Tone; active?: boolean; edge?: string }

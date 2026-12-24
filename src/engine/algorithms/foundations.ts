@@ -21,11 +21,11 @@ export const venn: Algo = {
   run(_d, _p, rec) {
     const circ = (rr: number, tone: 'c0' | 'c1' | 'c2', y0: number) => ({ cx: 0, cy: y0, r: rr, tone, fill: true, o: 0.18 })
     const base = (k: number): PlanePanel => ({
-      kind: 'plane', x: [-5, 5], y: [-4.2, 4.2],
+      kind: 'plane', bare: 'both', x: [-5, 5], y: [-4.2, 4.2],
       circles: [circ(4, 'c0', 0), circ(2.7, 'c1', -1.1), circ(1.4, 'c2', -2.1)].slice(0, k),
       texts: [
         { x: 0, y: 3.2, text: 'AI: search, rules, planning, chess engines', anchor: 'middle' as const },
-        { x: 0, y: 0.9, text: 'ML: regression, trees, SVM, k-means', anchor: 'middle' as const },
+        { x: 0, y: 0.55, text: 'ML: regression, trees, SVM, k-means', anchor: 'middle' as const },
         { x: 0, y: -2.2, text: 'DL: CNNs, transformers', anchor: 'middle' as const },
       ].slice(0, k),
     })
@@ -146,10 +146,10 @@ export const split: Algo = {
       sh.forEach((i, j) => (role[i] = j < nt ? 'test' : j < nt + nv ? 'val' : 'train'))
     }
     const tone = (rl: string) => (rl === 'train' ? 'c0' : rl === 'val' ? 'c2' : 'c1') as 'c0' | 'c1' | 'c2'
-    const show = (upto: string[]): PlanePanel => ({ kind: 'plane', x: e.x, y: e.y, legend: [{ tone: 'c0', label: 'train' }, { tone: 'c2', label: 'validation' }, { tone: 'c1', label: 'test' }], points: pts.map((q, i) => ({ x: q.x, y: q.y, c: -1, tone: upto.includes(role[i]) ? tone(role[i]) : 'muted', r: 4.5, label: String(y[i]), o: upto.includes(role[i]) ? 1 : 0.4 })) })
+    const show = (upto: string[]): PlanePanel => ({ kind: 'plane', x: e.x, y: e.y, legend: [{ tone: 'c0', label: 'train' }, { tone: 'c2', label: 'validation' }, { tone: 'c1', label: 'test' }], points: pts.map((q, i) => ({ x: q.x, y: q.y, c: y[i], tone: upto.includes(role[i]) ? tone(role[i]) : 'muted', r: 4.8, o: upto.includes(role[i]) ? 1 : 0.4 })) })
     const share = (rl: string) => range(k).map(c => { const m = range(n).filter(i => role[i] === rl); return m.length ? m.filter(i => y[i] === c).length / m.length : 0 })
     const bars = () => ({ kind: 'bars' as const, title: 'Share of the last class in each split', domain: [0, 1] as XY, items: ['train', 'val', 'test'].map(rl => ({ label: rl, value: share(rl)[k - 1] ?? 0, tone: tone(rl) })) })
-    rec.f(() => ({ line: 1, note: `${n} samples (X has shape (${n}, 2)), labels shown as digits.`, vars: { 'X.shape': `(${n}, 2)`, 'y.shape': `(${n},)` }, panels: [show([])] }))
+    rec.f(() => ({ line: 1, note: `${n} samples (X has shape (${n}, 2)), the shape shows the class.`, vars: { 'X.shape': `(${n}, 2)`, 'y.shape': `(${n},)` }, panels: [show([])] }))
     rec.f(() => ({ line: 3, note: `${role.filter(v => v === 'test').length} rows locked away as the test set.`, panels: [show(['test'])] }))
     if (+p.val > 0) rec.f(() => ({ line: 4, note: `${role.filter(v => v === 'val').length} rows for validation: tune hyperparameters here.`, panels: [show(['test', 'val'])] }))
     rec.f(() => ({ line: 5, note: `${p.stratify === 'yes' ? 'Stratified: every split keeps the same class mix.' : 'Not stratified: class shares can drift between splits.'}`, panels: [show(['test', 'val', 'train']), bars()] }))
@@ -343,7 +343,7 @@ export const iqr: Algo = {
     const g = rng(2), jit = v.map(() => g.next() * 0.8 - 0.4)
     const ex = extent(v.map(x => ({ x, y: 0 }))).x
     const box = (stage: number): PlanePanel => ({
-      kind: 'plane', x: ex, y: [-1.5, 1.5], xLabel: 'value',
+      kind: 'plane', bare: 'y', x: ex, y: [-1.5, 1.5], xLabel: 'value (dots are spread up and down only to keep them apart)',
       rects: stage >= 1 ? [{ x1: q1, x2: q3, y1: -0.6, y2: 0.6, tone: 'c0', fill: true, o: 0.15 }] : [],
       lines: [...(stage >= 1 ? [{ x1: md, y1: -0.6, x2: md, y2: 0.6, tone: 'c0' as const, w: 2 }] : []), ...(stage >= 2 ? [{ x1: lo, y1: -1.2, x2: lo, y2: 1.2, tone: 'bad' as const, dash: true }, { x1: hi, y1: -1.2, x2: hi, y2: 1.2, tone: 'bad' as const, dash: true }] : [])],
       points: v.map((x, i) => ({ x, y: jit[i], c: -1, tone: stage >= 3 && (x < lo || x > hi) ? 'bad' as const : 'ink' as const, r: stage >= 3 && (x < lo || x > hi) ? 6 : 3.5, label: stage >= 3 && (x < lo || x > hi) ? String(x) : undefined })),

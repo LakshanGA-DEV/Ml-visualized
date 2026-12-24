@@ -10,7 +10,7 @@ export const toneVar = (t: Tone | undefined, fallback: Tone = 'ink') => MAP[t ??
 export const classColor = (c: number | undefined) => toneVar(classTone(c ?? -1))
 
 // Raw hex versions for interpolated scales (CSS variables cannot be interpolated).
-const HEX = { c0: '#4d9bf0', c1: '#ee7330', c2: '#13b394', mid: '#394265', low: '#1c2546', bad: '#ef6461', good: '#3ecf8e' }
+export const HEX = { c0: '#22d3ff', c1: '#ff4fc3', c2: '#3df0a0', mid: '#2b3578', low: '#1a2360', bad: '#ff5470', good: '#2fd98b' }
 
 export const seqScale = (d: [number, number]) => scaleLinear<string>().domain(d).range([HEX.low, HEX.c0]).clamp(true)
 export const divScale = (d: [number, number]) => {
@@ -18,6 +18,14 @@ export const divScale = (d: [number, number]) => {
   return scaleLinear<string>().domain([-m, 0, m]).range([HEX.c1, HEX.mid, HEX.c0]).clamp(true)
 }
 export const valueScale = (d: [number, number]) => scaleLinear<string>().domain([d[0], (d[0] + d[1]) / 2, d[1]]).range([HEX.bad, HEX.mid, HEX.good]).clamp(true)
+
+/** Dark text on bright cells, light text on dark ones. Accepts #rrggbb and rgb(). */
+export function inkOn(c: string): string {
+  const n = c.startsWith('#') ? [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16)) : (c.match(/\d+(\.\d+)?/g) ?? []).map(Number)
+  if (n.length < 3) return 'var(--chalk)'
+  const lin = n.slice(0, 3).map(v => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4 }), L = 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+  return L > 0.2 ? '#070b24' : '#f4f5ff'
+}
 
 /** Class shapes: secondary encoding so identity never relies on colour alone. */
 export function shapePath(c: number, r: number): string | null {

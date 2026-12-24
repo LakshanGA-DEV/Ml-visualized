@@ -1,4 +1,4 @@
-// Visualisers for the "think before you model" topics: framing, data collection, missingness, features, pipelines.
+// Visualizers for the "think before you model" topics: framing, data collection, missingness, features, pipelines.
 import { moons } from '../datasets'
 import { extent, lstsq, mean, median, r2score, range, rng, sigmoid, std } from '../math'
 import { logisticFit, logisticProba } from '../models'
@@ -25,7 +25,7 @@ export const paradigms: Algo = {
     const plane = (points: PlanePanel['points'], extra: Partial<PlanePanel> = {}): PlanePanel => ({ kind: 'plane', x: e.x, y: e.y, points, ...extra })
     rec.f(() => ({ line: 1, note: 'Supervised: every point has a label (colour and shape). The model learns the link from position to label.', row: ['supervised', 'a label for every row', 'spam or not, price'], panels: [plane(pts.map(q => ({ x: q.x, y: q.y, c: q.label })), { legend: classLegend(2) })] }))
     rec.f(() => ({ line: 2, note: 'Unsupervised: the same points without labels. You can still see two curved groups, and finding them is the task.', row: ['unsupervised', 'nothing', 'customer groups'], panels: [plane(pts.map(q => ({ x: q.x, y: q.y, c: -1, tone: 'muted' })))] }))
-    const known = new Set([...[0, 1].flatMap(c => g.shuffle(range(60).filter(i => pts[i].label === c)).slice(0, 3))])
+    const known = new Set([0, 1].flatMap(c => g.shuffle(range(60).filter(i => pts[i].label === c)).slice(0, 3)))
     rec.f(() => ({ line: 3, note: 'Semi-supervised: 6 labels for 60 points. The shape of the unlabelled points shows how far each label should spread.', row: ['semi-supervised', 'a few labels', 'medical scans'], panels: [plane(pts.map((q, i) => ({ x: q.x, y: q.y, c: known.has(i) ? q.label : -1, r: known.has(i) ? 7 : 4, o: known.has(i) ? 1 : 0.45 })))] }))
     const hidden = new Set(g.shuffle(range(60)).slice(0, 14))
     rec.f(() => ({ line: 4, note: 'Self-supervised: hide the y-coordinate of some points (dashed lines) and predict it from x. The data makes its own answers.', row: ['self-supervised', 'answers cut from x itself', 'next-word prediction'], panels: [plane(pts.map((q, i) => ({ x: q.x, y: q.y, c: -1, tone: hidden.has(i) ? 'accent' : 'c0', o: hidden.has(i) ? 0.35 : 1 })), { lines: range(60).filter(i => hidden.has(i)).map(i => ({ x1: pts[i].x, y1: e.y[0], x2: pts[i].x, y2: e.y[1], tone: 'accent', dash: true, w: 1, o: 0.7 })) })] }))

@@ -1,4 +1,4 @@
-// Click to place points. Uses the same look as the visualiser so what you draw is what runs.
+// Click to place points. Uses the same look as the visualizer so what you draw is what runs.
 import { useState } from 'react'
 import { extent } from '../engine/math'
 import type { Pt, XY } from '../engine/types'

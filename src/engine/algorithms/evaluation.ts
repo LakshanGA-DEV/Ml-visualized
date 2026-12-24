@@ -188,7 +188,7 @@ export const permimp: Algo = {
       for (let rr = 0; rr < +p.repeats; rr++) { const col = g.shuffle(X.map(x => x[j])); drop += base - score(X.map((x, i) => x.map((v, k) => (k === j ? col[i] : v)))) }
       imp.push(drop / +p.repeats)
       const snap = imp.slice(), jj = j
-      rec.f(() => ({ line: 5, note: `Shuffling x${jj} breaks its link to y: accuracy drops by ${fmt(snap[jj], 3)} on average.`, vars: { feature: `x${jj}`, 'mean drop': fmt(snap[jj], 3) }, row: [`x${jj}`, beta[jj], fmt(snap[jj], 3)], panels: [{ kind: 'bars', title: 'Permutation importance', items: snap.map((v, k) => ({ label: `x${k}`, value: v, tone: k === jj ? 'accent' : 'c0' })) }] }))
+      rec.f(() => ({ line: 5, note: `Shuffling x${jj} breaks its link to y: ${snap[jj] > 0.0005 ? `accuracy drops by ${fmt(snap[jj], 3)} on average` : `accuracy does not drop (${fmt(snap[jj], 3)}), so the model does not need it`}.`, vars: { feature: `x${jj}`, 'mean drop': fmt(snap[jj], 3) }, row: [`x${jj}`, beta[jj], fmt(snap[jj], 3)], panels: [{ kind: 'bars', title: 'Permutation importance', items: snap.map((v, k) => ({ label: `x${k}`, value: v, tone: k === jj ? 'accent' : 'c0' })) }] }))
     }
     if (p.twin === 'yes') rec.f(() => ({ line: 6, note: 'x0 and x3 carry the same information, so the model splits its weight between them and shuffling one alone hides part of the real importance. Drop or group correlated features before you read this chart.', panels: [] }))
     return { headline: `Most important: x${argmax(imp)}`, columns: ['feature', 'true weight', 'importance'] }

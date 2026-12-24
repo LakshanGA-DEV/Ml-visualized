@@ -1,7 +1,8 @@
-// Cross-checks the visualisers against scikit-learn, SciPy and pandas on the same data.
+// Cross-checks the visualizers against scikit-learn, SciPy and pandas on the same data.
 // The expected answers live in reference/reference.json; see reference/generate.py.
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import { knobDefaults, MODEL_BY_ID, runExperiment, type ExpResult } from '../src/engine/experiments'
 import { runAlgo } from '../src/engine/registry'
 import type { Params, Trace } from '../src/engine/types'
 import ref from './reference/reference.json'
@@ -215,4 +216,14 @@ describe('structure, time and decisions', () => {
   it('forecast errors for all three methods', () => { for (const method of ['ses', 'ma', 'ar'] as const) near(run('forecast', internal.series, { method, window: 12, alpha: 0.3, horizon: 12 }).metrics?.MAE, ref.forecast[method], 1.1e-3) })
   it('Bayesian optimisation picks the same points as a scikit-learn Gaussian process', () => rows(run('bayesopt', null, { iters: 5, kappa: 2, ls: 1 })).forEach((r, i) => near(r[1], ref.bayesopt[i], 0.006)))
   it('value iteration equals the linear-programming solution', () => near(run('valueiter', null, { gamma: 0.9, noise: 0.2, iters: 40 }).headline.split('=')[1], ref.mdp, 1e-3))
+})
+
+describe('Experiments page on real data', () => {
+  for (const name of ['iris', 'cancer', 'diabetes'] as const) it(`${name}: the same score as scikit-learn in every fold`, () => {
+    const D = JSON.parse(readFileSync(`src/content/data/${name}.json`, 'utf8')), want = ref.experiments[name] as unknown as Record<string, number[]>, got: ExpResult[] = []
+    runExperiment({ task: D.task, X: D.X, y: D.y, k: D.classes?.length ?? 0, folds: 5, seed: 1, models: Object.keys(want).map(id => ({ id, params: knobDefaults(MODEL_BY_ID[id]) })) }, r => got.push(r), internal.folds[name])
+    for (const r of got) r.scores.forEach((s, f) => near(s, want[r.id][f], 1e-6))
+    // scikit-learn stores tree inputs as 32-bit floats, which can move a row that sits exactly on a threshold
+    if (name === 'diabetes') runExperiment({ task: 'regress', X: D.X.map((x: number[]) => x.map(Math.fround)), y: D.y, k: 0, folds: 5, seed: 1, models: [{ id: 'r-tree', params: { depth: 3, leaf: 5 } }] }, r => r.scores.forEach((s, f) => expect(ref.experiments.diabetes_tree[f].some(v => Math.abs(v - s) < 1e-6), `fold ${f}: ${s}`).toBe(true)), internal.folds[name])
+  })
 })

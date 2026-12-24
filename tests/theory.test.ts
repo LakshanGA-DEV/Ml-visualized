@@ -1,4 +1,4 @@
-// Checks against theory, for visualisers that no library can confirm number by number.
+// Checks against theory, for visualizers that no library can confirm number by number.
 import { describe, expect, it } from 'vitest'
 import { netForward, netGrad, netLoss, normInv, erfc, svdImage, svdOf, type Net } from '../src/engine/algorithms/models-extra'
 import { blobs, linearish, moons, twoClassOverlap } from '../src/engine/datasets'

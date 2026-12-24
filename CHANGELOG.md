@@ -1,5 +1,37 @@
 # Changelog
 
+## 2.0.0: ML Visualizer, a complete study app
+
+The app has a new name, a new design and a full course inside.
+
+**Added**
+- **85 lessons**, one per topic: intuition, why it exists, how it works, a worked example with every number, the maths, a Python script with its real output, when to use it, common mistakes, practice, a summary and a three-question quiz.
+- **22 more visualizers** (79 in total), so no topic borrows a picture from another one. New: neural network, XGBoost, LightGBM, CatBoost encoding, gradient boosting for classification, SVD, LIME, conformal prediction, concept drift, residual checks, one-vs-rest and one-vs-one, separate and chained outputs, bias and variance measured, choosing k, missing-data mechanisms, sampling bias, feature engineering, pipelines and more.
+- **Progress tracker**: reading, watching and quizzes are recorded, with mastery steps, review dates after 1, 3, 7, 21 and 60 days, streak, study calendar, notes and backup.
+- **Experiments**: up to eight models on the same folds, with a baseline, spread, warnings about overfitting and ties, decision regions, confusion matrices and a log you can export.
+- **Datasets**: iris, wine, breast tumours, diabetes, nine teaching sets and your own CSV.
+- **Notebook**: all scripts, your notes and Jupyter downloads.
+- Search across lessons and visualizers, quick commands (Ctrl/Cmd + K), full screen.
+
+**Fixed: accuracy**
+- The SVM chose random pairs and could stop early. It now picks the most violating pair and reaches the exact optimum.
+- Logistic and softmax regression report the true optimum next to gradient descent.
+- Isolation forest used different trees for each point. All points now share one forest, and scores match scikit-learn.
+- Label spreading used the wrong normalisation.
+- Time-series folds start at the same rows as `TimeSeriesSplit`.
+- The leakage demo called a covariance a correlation.
+- The seeds demo stopped k-means after four rounds.
+- Exponential smoothing starts from the first value; Gaussian naive Bayes smooths variances like scikit-learn; Huber regression estimates its scale around zero.
+- Average precision was missing from the ROC page.
+- Tree splits are found in O(d · n log n) instead of O(d · n²).
+
+**Fixed: interface**
+- The visualizer screen stands out from the page, and every picture, its controls, the code and the variables fit on one laptop screen.
+- Wide tables of cells no longer run out of their frame, labels no longer overlap negative bars, and trees, networks and dendrograms use readable text sizes.
+
+**Changed**
+- The chess board, the topic page and the Problem Lab are replaced by the new pages. Old links and saved progress still work.
+
 ## 1.2.0: correct numbers, any scale
 
 The visualisers are now compared with scikit-learn, SciPy and pandas on the same data. That comparison and a full read of the engine found the bugs below.
