@@ -57,7 +57,7 @@ export const adaboost: Algo = {
 export const gridsearch: Algo = {
   id: 'gridsearch',
   name: 'Grid and random search',
-  topics: ['M054', 'M056'],
+  topics: ['M054'],
   data: 'labeled',
   params: [
     { key: 'mode', label: 'Search', type: 'select', default: 'grid', options: [{ value: 'grid', label: 'GridSearchCV' }, { value: 'random', label: 'RandomizedSearchCV (12 draws)' }] },
@@ -106,7 +106,7 @@ export const bayesopt: Algo = {
   ],
   presets: [{ id: 'f', name: 'Hidden score vs log10(C)', make: () => null }],
   code: [
-    'tried = [2 random points]',
+    'tried = [2 starting points]',
     'for t in range(evaluations):',
     '    gp.fit(tried_x, tried_score)          # surrogate: mean and uncertainty',
     '    ucb(x) = mu(x) + kappa * sigma(x)',
@@ -125,7 +125,7 @@ export const bayesopt: Algo = {
         const ks = tx.map(a => kr(a, x))
         const mu = m + ks.reduce((s, v, i) => s + v * alpha[i], 0)
         const v = solve(K, ks)
-        const sd = Math.sqrt(Math.max(1e-9, 1 - ks.reduce((s, kv, i) => s + kv * v[i], 0))) * Math.max(0.02, std(ty) || 0.05)
+        const sd = Math.sqrt(Math.max(1e-9, 1 - ks.reduce((s, kv, i) => s + kv * v[i], 0))) * (std(ty) || 1)
         return { x, mu, sd }
       })
     }

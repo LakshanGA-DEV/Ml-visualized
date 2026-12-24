@@ -16,7 +16,14 @@
     "type": "git",
     "url": "git+https://github.com/LakshanGA-DEV/ml-visualized.git"
   },
-  "keywords": ["machine-learning", "visualization", "education", "algorithms", "react", "typescript"],
+  "keywords": [
+    "machine-learning",
+    "visualization",
+    "education",
+    "algorithms",
+    "react",
+    "typescript"
+  ],
   "author": "Lakshan G A",
   "bugs": {
     "url": "https://github.com/LakshanGA-DEV/ml-visualized/issues"
@@ -34,6 +41,7 @@
   },
   "devDependencies": {
     "@types/d3-scale": "^4.0.9",
+    "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",

@@ -105,7 +105,7 @@ export const biasvar: Algo = {
     const lo = e.x[0], hi = e.x[1], sc = (x: number) => ((x - lo) / (hi - lo)) * 2 - 1
     const errs: { d: number; tr: number; te: number }[] = []
     const base = (curve?: XY[]): PlanePanel => ({ kind: 'plane', x: e.x, y: e.y, legend: [{ tone: 'c0', label: 'train' }, { tone: 'c1', label: 'test' }], paths: curve ? [{ pts: curve, tone: 'accent', w: 2.5 }] : [], points: [...tr.map(q => ({ x: q.x, y: q.y, c: 0 })), ...tt.map(q => ({ x: q.x, y: q.y, c: 1 }))] })
-    rec.f(() => ({ line: 1, note: `${tr.length} training points (blue) and ${tt.length} held-out test points (orange).`, panels: [base()] }))
+    rec.f(() => ({ line: 1, note: `${tr.length} training points (cyan) and ${tt.length} held-out test points (pink).`, panels: [base()] }))
     const maxD = Math.min(+p.maxDeg, tr.length - 2)
     for (let d = 0; d <= maxD; d++) {
       const w = lstsq(tr.map(q => polyRow(sc(q.x), d)), ys(tr), 1e-6)
@@ -124,7 +124,7 @@ export const biasvar: Algo = {
 }
 
 // ============ Regularisation path ============
-function regData(seed: number) {
+export function regData(seed: number) {
   const g = rng(seed)
   const n = 50, d = 6, beta = [3, -2, 0, 0, 1.5, 0]
   const X = range(n).map(() => { const z = g.normal(); return range(d).map(j => (j === 3 ? z * 0.9 + g.normal() * 0.3 : j === 0 ? z : g.normal())) })
@@ -201,13 +201,13 @@ export const huber: Algo = {
   data: 'points',
   params: [
     { key: 'eps', label: 'epsilon', type: 'range', min: 1, max: 3, step: 0.05, default: 1.35 },
-    { key: 'iters', label: 'Iterations', type: 'range', min: 1, max: 20, step: 1, default: 10 },
+    { key: 'iters', label: 'Iterations', type: 'range', min: 1, max: 60, step: 1, default: 20 },
   ],
   presets: [{ id: 'out', name: 'Line with outliers', make: s => linearish(30, s, 1.2, 1, 0.8, 4) }, { id: 'clean', name: 'Clean line', make: s => linearish(30, s) }],
   code: [
     'w = ols_fit(X, y)                          # start from least squares',
     'for it in range(iters):',
-    '    r = y - X @ w;  s = MAD(r) / 0.6745     # robust scale',
+    '    r = y - X @ w;  s = median(|r|) / 0.6745     # robust scale',
     '    weight = 1 if |r| <= eps*s else eps*s/|r|',
     '    w = weighted_least_squares(X, y, weight)',
   ],
@@ -219,7 +219,7 @@ export const huber: Algo = {
     rec.f(() => ({ line: 1, note: 'Ordinary least squares gets dragged toward the outliers because squared errors punish them heavily.', vars: { w: fmt(ols0[1]), b: fmt(ols0[0]) }, panels: [scene()] }))
     for (let it = 0; it < +p.iters; it++) {
       const res = pts.map((q, i) => Y[i] - (w[0] + w[1] * q.x))
-      const s = median(res.map(v => Math.abs(v - median(res)))) / 0.6745 || 1
+      const s = median(res.map(Math.abs)) / 0.6745 || 1
       wt = res.map(v => (Math.abs(v) <= +p.eps * s ? 1 : (+p.eps * s) / Math.abs(v)))
       const sw = wt.map(Math.sqrt)
       w = lstsq(X.map((row, i) => row.map(v => v * sw[i])), Y.map((v, i) => v * sw[i]))
@@ -296,7 +296,7 @@ export const treereg: Algo = {
 }
 
 // ============ Gradient boosting ============
-function leafOf(node: TreeNode, x: number[]): TreeNode {
+export function leafOf(node: TreeNode, x: number[]): TreeNode {
   let cur = node
   while (cur.left && cur.right && cur.feat !== undefined) cur = x[cur.feat] <= (cur.thr as number) ? cur.left : cur.right
   return cur
@@ -304,7 +304,7 @@ function leafOf(node: TreeNode, x: number[]): TreeNode {
 export const gbrt: Algo = {
   id: 'gbrt',
   name: 'Gradient boosting (GBDT)',
-  topics: ['M034', 'M051', 'M052', 'M053', 'M035'],
+  topics: ['M034', 'M035', 'M051'],
   data: 'points',
   params: [
     { key: 'stages', label: 'n_estimators', type: 'range', min: 1, max: 80, step: 1, default: 30 },
@@ -369,7 +369,7 @@ export const gbrt: Algo = {
 export const forestreg: Algo = {
   id: 'forestreg',
   name: 'Bagging and random-forest regression',
-  topics: ['M033', 'M049', 'M036'],
+  topics: ['M033', 'M049'],
   data: 'points',
   params: [
     { key: 'trees', label: 'n_estimators', type: 'range', min: 1, max: 40, step: 1, default: 15 },
@@ -397,7 +397,7 @@ export const forestreg: Algo = {
       const mse = mean(pts.map(q => (q.y - avg(q.x)) ** 2))
       const ts = trees.slice(), bb = b
       if (b < 10 || b === +p.trees - 1 || b % 5 === 0) rec.f(() => ({
-        line: bb === 0 ? 3 : 4, note: `Tree ${bb + 1} sees a bootstrap sample (bigger dots were drawn more than once; ${oob} points were left out). The orange line averages all trees so far.`,
+        line: bb === 0 ? 3 : 4, note: `Tree ${bb + 1} sees a bootstrap sample (bigger dots were drawn more than once; ${oob} points were left out). The gold line averages all trees so far.`,
         vars: { b: bb + 1, 'out-of-bag': oob, 'ensemble MSE': fmt(mse) }, row: [bb + 1, oob, fmt(mse)],
         panels: [{ kind: 'plane', x: e.x, y: e.y, paths: [...ts.slice(-6).map(t => ({ pts: sampleCurve(e.x, x => predictTree(t, [x]), 100), tone: 'muted' as const, w: 1, o: 0.6 })), { pts: sampleCurve(e.x, x => mean(ts.map(t => predictTree(t, [x]))), 160), tone: 'accent', w: 2.5 }], points: pts.map((q, i) => ({ x: q.x, y: q.y, c: -1, tone: cnt[i] ? 'c0' : 'muted', r: 2.5 + cnt[i] * 1.6, o: cnt[i] ? 1 : 0.4 })) }],
       }))

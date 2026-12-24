@@ -1,9 +1,12 @@
 // Single list of every visualiser plus the function that turns (algo, data, params) into a Trace.
 import * as adv from './algorithms/advanced'
+import * as bst from './algorithms/boosting'
 import * as cls from './algorithms/classification'
+import * as cpt from './algorithms/concepts'
 import * as ens from './algorithms/ensembles'
 import * as evl from './algorithms/evaluation'
 import * as fnd from './algorithms/foundations'
+import * as mor from './algorithms/models-extra'
 import * as reg from './algorithms/regression'
 import * as uns from './algorithms/unsupervised'
 import { extent } from './math'
@@ -12,7 +15,7 @@ import { Rec } from './types'
 
 const isAlgo = (v: unknown): v is Algo => !!v && typeof v === 'object' && 'run' in (v as object) && 'code' in (v as object)
 
-export const ALGOS: Algo[] = [fnd, reg, cls, ens, uns, evl, adv].flatMap(m => Object.values(m).filter(isAlgo))
+export const ALGOS: Algo[] = [fnd, cpt, reg, cls, ens, bst, uns, evl, mor, adv].flatMap(m => Object.values(m).filter(isAlgo))
 export const ALGO_BY_ID: Record<string, Algo> = Object.fromEntries(ALGOS.map(a => [a.id, a]))
 
 /** Which algorithms visualise a topic code (first is the primary one). */

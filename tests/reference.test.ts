@@ -1,5 +1,6 @@
 // Cross-checks the visualisers against scikit-learn, SciPy and pandas on the same data.
 // The expected answers live in reference/reference.json; see reference/generate.py.
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { runAlgo } from '../src/engine/registry'
 import type { Params, Trace } from '../src/engine/types'
@@ -57,8 +58,13 @@ describe('classification', () => {
   })
   ref.logreg.forEach((c, i) => {
     it(`logistic regression accuracy and AUC, dataset ${i + 1}`, () => {
-      near(num(run('logreg', c.data, { lr: 1, epochs: 400, C: 10 }).metrics?.accuracy) / 100, c.acc, 0.018)
-      near(run('roc', c.data).metrics?.AUC, c.auc, 0.005)
+      const m = run('logreg', c.data, { lr: 1, epochs: 400, C: 1 }).metrics
+      near(num(m?.accuracy) / 100, c.acc_scaled, 0.018)
+      if (i === 0) c.w.concat(c.b).forEach((v, j) => near(m?.[['exact w1', 'exact w2', 'exact b'][j]], v, 1.1e-3))
+      const r = run('roc', c.data).metrics
+      near(r?.AUC, c.auc, 1e-3); near(r?.AP, c.ap, 1e-3)
+      const q = run('confusion', c.data, { thr: 0.5 }).metrics
+      near(q?.precision, c.precision, 1e-3); near(q?.recall, c.recall, 1e-3); near(q?.F1, c.f1, 1e-3)
     })
   })
   it('ROC-AUC with tied scores', () => near(run('roc', ref.ties.data).metrics?.AUC, ref.ties.auc, 2e-3))
@@ -68,10 +74,11 @@ describe('classification', () => {
     near(num(t.metrics?.accuracy) / 100, ref.adaboost.acc, 1e-3)
   })
   it('SVM accuracy and support vectors', () => {
-    for (const kernel of ['linear', 'rbf'] as const) {
-      const t = run('svm', ref.svm.data, { kernel, C: 1, gamma: 0.5, passes: 20 })
-      near(num(t.metrics?.accuracy) / 100, ref.svm[kernel].acc, 0.034)
-      near(t.metrics?.['support vectors'], ref.svm[kernel].sv, 3)
+    for (const kernel of ['linear', 'rbf', 'poly'] as const) {
+      const t = run('svm', ref.svm.data, { kernel, C: 1, gamma: 0.5 })
+      near(num(t.metrics?.accuracy) / 100, ref.svm[kernel].acc, 1e-3)
+      expect(t.metrics?.['support vectors']).toBe(ref.svm[kernel].sv)
+      near(t.metrics?.b, ref.svm[kernel].b, 3e-3)
     }
   })
   it('multinomial naive Bayes, including words it never saw', () => {
@@ -126,4 +133,86 @@ describe('data preparation and ranking', () => {
     const p = { recs: 'a,b,c,d,e,f,g,h,i,j', rel: 'b,d,f,j' }
     for (const [k, v] of Object.entries(ref.ndcg)) near(run('reckit', null, { ...p, k: +k }).headline.split('NDCG@')[1].split(' ')[1], v, 1e-3)
   })
+})
+
+// ---------------- added in v2 ----------------
+const internal = JSON.parse(readFileSync('tests/reference/internal.json', 'utf8'))
+const bars = (t: Trace, title: string) => {
+  for (const f of t.frames) for (const p of f.panels) if (p.kind === 'bars' && p.title === title) return p.items.map(b => b.value)
+  throw new Error(`no bars called ${title}`)
+}
+
+describe('more classifiers', () => {
+  it('softmax reaches the multinomial optimum', () => near(run('softmax', ref.three.data).metrics?.['exact cross-entropy'], ref.softmax.loss, 1e-3))
+  it('one-vs-rest and one-vs-one accuracy', () => {
+    for (const scheme of ['ovr', 'ovo'] as const) near(num(run('ovr', ref.three.data, { scheme }).metrics?.accuracy) / 100, ref.multiclass[scheme], 1e-3)
+  })
+  it('gradient-boosted classification log-loss', () => {
+    const got = num(run('gbclf', ref.adaboost.data, { stages: 20, lr: 0.3, depth: 2 }).metrics?.['log-loss'])
+    expect(ref.gbclf.loss.some(v => Math.abs(v - got) < 1e-3), `got ${got}, scikit-learn ${ref.gbclf.loss}`).toBe(true)
+  })
+  it('label spreading gives every point the same label', () => {
+    const p = run('labelprop', ref.spread.data, { known: 2, k: 6, alpha: 0.9, iters: 25 }).frames.at(-1)!.panels[0]
+    if (p.kind !== 'plane') throw new Error('no plot')
+    expect(p.points!.map(q => q.c)).toEqual(ref.spread.labels)
+  })
+  it('pipeline probabilities', () => {
+    for (const c of ref.pipeline) near(run('pipeline', null, { hours: c.hours, att: c.att }).metrics?.['P(pass)'], c.p, 1e-3)
+  })
+})
+
+describe('boosting libraries', () => {
+  ref.xgb.forEach((c, i) => it(`XGBoost training error, settings ${i + 1}`, () => near(run('xgb', ref.wave.data, c.params).metrics?.MSE, c.mse, 2e-4)))
+  it('leaf-wise growth equals best-first trees', () => {
+    for (const [k, v] of Object.entries(ref.leafwise)) near(run('lgbm', ref.wave.data, { growth: 'leaf', leaves: +k, bins: 64, minLeaf: 2 }).metrics?.['leaf-wise SSE'], v, 1.1e-3)
+  })
+  it('ordered target statistics follow the CatBoost formula', () => {
+    expect(run('catts', null, { cats: 'a,b,a,a,b', ys: '1,0,0,1,1', prior: 0.5 }).headline).toBe('Ordered encoding: 0.5, 0.5, 0.75, 0.5, 0.25')
+  })
+})
+
+describe('regression details', () => {
+  it('Huber fit agrees with statsmodels RLM', () => {
+    const r = rows(run('huber', ref.huber.data, { eps: 1.35, iters: 60 })).at(-1)!
+    near(r[1], ref.huber.w, 1.1e-3); near(r[2], ref.huber.b, 1.1e-3)
+  })
+  for (const penalty of ['lasso', 'enet', 'ridge'] as const) it(`${penalty} coefficients on the path`, () => {
+    const r = rows(run('regpath', null, { penalty, l1: 0.5, seed: 2 }))[ref.path.row]
+    String(r[2]).split(', ').forEach((v, j) => near(v, ref.path[penalty][j], 6e-3))
+  })
+  ref.residuals.forEach((c, i) => it(`residual tests agree with statsmodels and SciPy, dataset ${i + 1}`, () => {
+    const m = run('assumptions', c.data).metrics!
+    near(m.LM, c.lm, 1e-3); near(m['p (BP)'], c.p_bp, 1e-4); near(m.DW, c.dw, 1e-3); near(m.JB, c.jb, 1e-3); near(m['p (JB)'], c.p_jb, 1e-4); near(m['F for x²'], c.f, 2e-3)
+  }))
+  it('engineered features give the same R²', () => bars(run('feateng', null, { seed: 6 }), 'R² of the same linear model').length && Object.values(run('feateng', null, { seed: 6 }).metrics!).forEach((v, i) => near(v, ref.feateng[i], 1e-3)))
+  it('separate and chained outputs', () => {
+    for (const base of ['tree', 'linear'] as const) { const m = run('multiout', null, { base, seed: 1 }).metrics!; near(m['R² y1'], ref.multiout[base].y1, 1e-3); near(m.separate, ref.multiout[base].separate, 1e-3); near(m.chain, ref.multiout[base].chain, 1e-3) }
+  })
+  it('LIME coefficients equal a weighted ridge fit', () => { const m = run('lime', null, { x0: 0.6, y0: 0.4, width: 0.7, seed: 2 }).metrics!; near(m['coef x'], ref.lime[0], 2e-4); near(m['coef y'], ref.lime[1], 2e-4) })
+})
+
+describe('structure, time and decisions', () => {
+  it('isolation forest ranks and scores points like scikit-learn', () => {
+    const n = ref.iforest.scores.length, got = new Map(rows(run('iforest', ref.iforest.data, { trees: 300, seed: 3 })).map(r => [Number(r[1]), num(r[3])]))
+    const want = ref.iforest.scores.map((s, i) => ({ s, i })).sort((a, b) => b.s - a.s)
+    expect(n).toBe(63)
+    expect([...got.keys()].slice(0, 3).sort()).toEqual(want.slice(0, 3).map(w => w.i).sort())
+    got.forEach((s, i) => near(s, ref.iforest.scores[i], 0.03))
+  })
+  it('TimeSeriesSplit folds start at the same rows', () => {
+    for (const [key, starts] of Object.entries(ref.tscv)) {
+      const [n, k] = key.split(',').map(Number), h = run('kfold', Array.from({ length: n }, (_, i) => ({ x: Math.sin(i), y: Math.cos(i * 2), label: i % 2 })), { k, scheme: 'time' }).frames.at(-1)!.panels[0]
+      if (h.kind !== 'heat') throw new Error('no fold map')
+      expect(h.values.map(r => r.indexOf(1))).toEqual(starts)
+    }
+  })
+  it('inertia and silhouette for every k', () => {
+    rows(run('elbow', ref.blobs.data, { maxK: 6 })).forEach((r, i) => { near(r[1], ref.elbow[i].inertia, 0.02); if (i) near(r[2], ref.elbow[i].silhouette as number, 2e-3) })
+  })
+  it('singular values', () => { for (const [img, s] of Object.entries(ref.svd)) rows(run('svd', null, { img, rank: 12 })).forEach((r, i) => near(r[1], s[i], 1e-3)) })
+  it('ANOVA F scores', () => rows(run('selectk', null, { seed: 9 })).forEach((r, i) => near(r[1], ref.anova[i], 0.006)))
+  it('Kolmogorov-Smirnov statistic and p-value', () => { const m = run('drift', null, { shift: 0.6, n: 120 }).metrics!; near(m.D, ref.ks.d, 1e-3); near(m.p, ref.ks.p, 1e-3) })
+  it('forecast errors for all three methods', () => { for (const method of ['ses', 'ma', 'ar'] as const) near(run('forecast', internal.series, { method, window: 12, alpha: 0.3, horizon: 12 }).metrics?.MAE, ref.forecast[method], 1.1e-3) })
+  it('Bayesian optimisation picks the same points as a scikit-learn Gaussian process', () => rows(run('bayesopt', null, { iters: 5, kappa: 2, ls: 1 })).forEach((r, i) => near(r[1], ref.bayesopt[i], 0.006)))
+  it('value iteration equals the linear-programming solution', () => near(run('valueiter', null, { gamma: 0.9, noise: 0.2, iters: 40 }).headline.split('=')[1], ref.mdp, 1e-3))
 })

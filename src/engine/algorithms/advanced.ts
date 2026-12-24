@@ -33,9 +33,9 @@ export const forecast: Algo = {
     if (p.method === 'ar') {
       const rows: number[][] = [], ys: number[] = []
       for (let t = W; t < cut; t++) { rows.push([1, s[t - 1], s[t - W]]); ys.push(s[t]) }
-      w = lstsq(rows, ys, 0.01)
+      w = lstsq(rows, ys)
     }
-    let level = mean(s.slice(0, 3))
+    let level = s[0]
     for (let t = 1; t < cut; t++) level = +p.alpha * s[t] + (1 - +p.alpha) * level
     const scene = (): PlanePanel => ({ kind: 'plane', x: [0, s.length - 1], y: yr, xLabel: 't', yLabel: 'value', legend: [{ tone: 'c0', label: 'history' }, { tone: 'c1', label: 'future (hidden)' }, { tone: 'accent', label: 'forecast' }], rects: [{ x1: cut - 0.5, x2: s.length - 0.5, y1: yr[0], y2: yr[1], tone: 'muted', fill: true, o: 0.08 }], paths: [{ pts: s.slice(0, cut).map((v, i) => [i, v] as XY), tone: 'c0', w: 1.8 }, { pts: s.slice(cut - 1).map((v, i) => [cut - 1 + i, v] as XY), tone: 'c1', w: 1.5, dash: true }, { pts: pred.slice(), tone: 'accent', w: 2.5 }], points: pred.map(([x, v]) => ({ x, y: v, c: -1, tone: 'accent' as const, r: 3 })) })
     rec.f(() => ({ line: 2, note: `Train on the first ${cut} points; the last ${h} are the future we try to predict.${h < +p.horizon || (p.method !== 'ses' && W < +p.window) ? ' The series is short, so the test period or window was reduced to fit.' : ''}`, vars: { train: cut, test: h, ...(p.method === 'ses' ? {} : { window: W }) }, panels: [scene()] }))
@@ -101,9 +101,13 @@ export const reckit: Algo = {
 }
 
 // ============ Concept drift: KS test ============
+export function driftData(n: number, shift: number) {
+  const g = rng(11)
+  return { a: range(n).map(() => g.normal()).sort((x, y) => x - y), b: range(n).map(() => g.normal() + shift).sort((x, y) => x - y) }
+}
 export const drift: Algo = {
   id: 'drift',
-  name: 'Concept drift: KS test',
+  name: 'Data drift: KS test',
   topics: ['M078'],
   data: 'none',
   params: [{ key: 'shift', label: 'Mean shift in new data', type: 'range', min: 0, max: 2, step: 0.1, default: 0.6 }, { key: 'n', label: 'Samples each', type: 'range', min: 20, max: 300, step: 10, default: 120 }],
@@ -115,8 +119,7 @@ export const drift: Algo = {
     'p ≈ Q_KS(D * sqrt(n*m / (n+m)))           # small p → drift',
   ],
   run(_d, p, rec) {
-    const g = rng(11), n = +p.n
-    const a = range(n).map(() => g.normal()).sort((x, y) => x - y), b = range(n).map(() => g.normal() + +p.shift).sort((x, y) => x - y)
+    const n = +p.n, { a, b } = driftData(n, +p.shift)
     const ecdf = (s: number[], x: number) => { let lo = 0, hi = s.length; while (lo < hi) { const m = (lo + hi) >> 1; if (s[m] <= x) lo = m + 1; else hi = m } return lo / s.length }
     const xs = [...a, ...b].sort((x, y) => x - y)
     let D = 0, at = 0
@@ -158,7 +161,7 @@ export const active: Algo = {
     const lab = [y.indexOf(0), y.indexOf(1)]
     const Q = Math.min(+p.queries, pts.length - 2)
     for (let q = 0; q < Q; q++) {
-      const w = logisticFit(lab.map(i => [X[i][0], X[i][1], X[i][0] * X[i][1]]), lab.map(i => y[i]), { epochs: 200, lr: 0.5 })
+      const w = logisticFit(lab.map(i => [X[i][0], X[i][1], X[i][0] * X[i][1]]), lab.map(i => y[i]))
       const pr = (x: number[]) => logisticProba(w, [x[0], x[1], x[0] * x[1]])
       const pool = range(pts.length).filter(i => !lab.includes(i))
       const pick = p.strategy === 'random' ? pool[g.int(pool.length)] : pool.reduce((b, i) => (Math.abs(pr(X[i]) - 0.5) < Math.abs(pr(X[b]) - 0.5) ? i : b), pool[0])
@@ -167,7 +170,10 @@ export const active: Algo = {
       rec.f(() => ({ line: 4, note: `Query ${qq + 1}: ask for the label of point ${pick} (p = ${fmt(pr(X[pick]), 2)}). Accuracy on the full pool: ${fmt(acc * 100, 1)}% with ${L.length} labels.${qq === 0 ? classNote : ''}`, vars: { labels: L.length, picked: pick, 'p(picked)': fmt(pr(X[pick]), 2) }, row: [L.length, `${fmt(acc * 100, 1)}%`], panels: [{ kind: 'plane', x: e.x, y: e.y, legend: classLegend(2), region: { nx: 30, ny: 22, cells: range(30 * 22).map(k => { const i = k % 30, j = Math.floor(k / 30); return pr([e.x[0] + ((i + 0.5) / 30) * (e.x[1] - e.x[0]), e.y[0] + ((j + 0.5) / 22) * (e.y[1] - e.y[0])]) >= 0.5 ? 1 : 0 }), o: 0.14 }, points: pts.map((pt, i) => ({ x: pt.x, y: pt.y, c: L.includes(i) ? y[i] : -1, o: L.includes(i) ? 1 : 0.3, r: L.includes(i) ? 5 : 3.5, ring: i === pick ? 'accent' : undefined })) }] }))
       lab.push(pick)
     }
-    return { headline: `${lab.length} labels requested with ${p.strategy} sampling`, columns: ['labels used', 'pool accuracy'] }
+    const wf = logisticFit(lab.map(i => [X[i][0], X[i][1], X[i][0] * X[i][1]]), lab.map(i => y[i]))
+    const final = mean(X.map((x, i) => ((logisticProba(wf, [x[0], x[1], x[0] * x[1]]) >= 0.5 ? 1 : 0) === y[i] ? 1 : 0)))
+    rec.f(() => ({ line: 3, note: `Final fit on ${lab.length} labels: ${fmt(final * 100, 1)}% of the pool is right. Switch the strategy to compare with random picks.`, row: [lab.length, `${fmt(final * 100, 1)}%`], panels: [] }))
+    return { headline: `${lab.length} labels with ${p.strategy} sampling: ${fmt(final * 100, 1)}% pool accuracy`, metrics: { labels: lab.length, accuracy: `${fmt(final * 100, 1)}%` }, columns: ['labels used', 'pool accuracy'] }
   },
   complexity: { time: 'O(queries · (fit + n))', space: 'O(n)', note: 'Retrains after every new label.', model: n => n, sizes: [], gen: () => null },
 }

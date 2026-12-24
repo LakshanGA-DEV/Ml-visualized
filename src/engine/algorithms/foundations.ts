@@ -47,15 +47,16 @@ export const labelprop: Algo = {
   params: [
     { key: 'known', label: 'Labelled points per class', type: 'range', min: 1, max: 6, step: 1, default: 2 },
     { key: 'k', label: 'Neighbours in graph', type: 'range', min: 3, max: 10, step: 1, default: 6 },
-    { key: 'iters', label: 'Iterations', type: 'range', min: 1, max: 30, step: 1, default: 15 },
+    { key: 'alpha', label: 'alpha (trust in neighbours)', type: 'range', min: 0.1, max: 0.99, step: 0.01, default: 0.9 },
+    { key: 'iters', label: 'Iterations', type: 'range', min: 1, max: 60, step: 1, default: 25 },
   ],
   presets: [{ id: 'moons', name: 'Moons, labels hidden', make: s => moons(70, s, 0.08) }, { id: 'blobs', name: 'Three blobs', make: s => blobs(60, 3, s, 0.7) }],
   code: [
     'y[unlabelled] = -1                      # most labels are unknown',
-    'W = k-nearest-neighbour graph of X',
+    'W = kNN graph (0/1, symmetric);  S = D^-1/2 @ W @ D^-1/2',
     'F = one-hot(y) for labelled rows, 0 otherwise',
     'for it in range(iters):',
-    '    F = 0.8 * W_norm @ F + 0.2 * Y0      # neighbours share beliefs',
+    '    F = alpha * S @ F + (1 - alpha) * Y0   # neighbours share beliefs',
     'labels = argmax(F, axis=1)',
   ],
   run(pts: Pt[], p, rec) {
@@ -63,13 +64,17 @@ export const labelprop: Algo = {
     const known = new Set<number>()
     for (let c = 0; c < k; c++) range(n).filter(i => y[i] === c).slice(0, +p.known).forEach(i => known.add(i))
     const nb = range(n).map(i => range(n).filter(j => j !== i).sort((a, b) => dist2(pts[i].x, pts[i].y, pts[a].x, pts[a].y) - dist2(pts[i].x, pts[i].y, pts[b].x, pts[b].y)).slice(0, +p.k))
+    // symmetric 0/1 graph, normalised by both degrees as in LabelSpreading
+    const link = range(n).map(() => new Set<number>())
+    nb.forEach((js, i) => js.forEach(j => { link[i].add(j); link[j].add(i) }))
+    const al = +p.alpha, deg = link.map(s => Math.sqrt(s.size)), S = link.map((s, i) => Array.from(s, j => [j, 1 / (deg[i] * deg[j])] as const))
     const Y0: number[][] = range(n).map(i => range(k).map(c => (known.has(i) && y[i] === c ? 1 : 0)))
     let F = Y0.map(row => row.slice())
-    const guess = () => F.map(row => (row.every(v => v < 1e-6) ? -1 : argmax(row)))
+    const guess = () => F.map(row => (row.every(v => v < 1e-12) ? -1 : argmax(row)))
     const scene = (): PlanePanel => { const gg = guess(); return { kind: 'plane', x: e.x, y: e.y, legend: classLegend(k), lines: range(n).flatMap(i => nb[i].slice(0, 2).map(j => ({ x1: pts[i].x, y1: pts[i].y, x2: pts[j].x, y2: pts[j].y, tone: 'muted' as const, w: 0.6, o: 0.5 }))), points: pts.map((q, i) => ({ x: q.x, y: q.y, c: gg[i], r: known.has(i) ? 7 : 4, ring: known.has(i) ? 'ink' : undefined, o: gg[i] < 0 ? 0.35 : 1 })) } }
     rec.f(() => ({ line: 1, note: `Only ${known.size} of ${n} points keep their label (ringed). Grey points are unlabelled.`, panels: [scene()] }))
     for (let it = 0; it < +p.iters; it++) {
-      F = range(n).map(i => range(k).map(c => 0.8 * mean(nb[i].map(j => F[j][c])) + 0.2 * Y0[i][c]))
+      F = range(n).map(i => range(k).map(c => al * S[i].reduce((a, [j, w]) => a + w * F[j][c], 0) + (1 - al) * Y0[i][c]))
       const gg = guess(), acc = mean(range(n).map(i => (gg[i] === y[i] ? 1 : 0))), done = gg.filter(v => v >= 0).length, itt = it
       rec.f(() => ({ line: 5, note: `Iteration ${itt + 1}: beliefs flow along the graph. ${done} points now have a guess; ${fmt(acc * 100, 1)}% match the hidden truth.`, vars: { it: itt + 1, guessed: done }, row: [itt + 1, done, `${fmt(acc * 100, 1)}%`], panels: [scene()] }))
     }
@@ -116,7 +121,7 @@ export const masked: Algo = {
 export const split: Algo = {
   id: 'split',
   name: 'Train / validation / test split',
-  topics: ['M011', 'M070', 'M009'],
+  topics: ['M011', 'M070'],
   data: 'labeled',
   params: [
     { key: 'val', label: 'Validation share', type: 'range', min: 0, max: 0.4, step: 0.05, default: 0.2 },
@@ -137,13 +142,13 @@ export const split: Algo = {
     const role = new Array(n).fill('train')
     const groups = p.stratify === 'yes' ? range(k).map(c => range(n).filter(i => y[i] === c)) : [range(n)]
     for (const grp of groups) {
-      const sh = g.shuffle(grp), nt = Math.round(sh.length * +p.test), nv = Math.round(sh.length * +p.val)
+      const sh = g.shuffle(grp), nt = Math.ceil(sh.length * +p.test - 1e-9), nv = Math.min(sh.length - nt, Math.ceil(sh.length * +p.val - 1e-9))
       sh.forEach((i, j) => (role[i] = j < nt ? 'test' : j < nt + nv ? 'val' : 'train'))
     }
     const tone = (rl: string) => (rl === 'train' ? 'c0' : rl === 'val' ? 'c2' : 'c1') as 'c0' | 'c1' | 'c2'
     const show = (upto: string[]): PlanePanel => ({ kind: 'plane', x: e.x, y: e.y, legend: [{ tone: 'c0', label: 'train' }, { tone: 'c2', label: 'validation' }, { tone: 'c1', label: 'test' }], points: pts.map((q, i) => ({ x: q.x, y: q.y, c: -1, tone: upto.includes(role[i]) ? tone(role[i]) : 'muted', r: 4.5, label: String(y[i]), o: upto.includes(role[i]) ? 1 : 0.4 })) })
     const share = (rl: string) => range(k).map(c => { const m = range(n).filter(i => role[i] === rl); return m.length ? m.filter(i => y[i] === c).length / m.length : 0 })
-    const bars = () => ({ kind: 'bars' as const, title: 'Share of class 1 in each split', domain: [0, 1] as XY, items: ['train', 'val', 'test'].map(rl => ({ label: rl, value: share(rl)[1] ?? 0, tone: tone(rl) })) })
+    const bars = () => ({ kind: 'bars' as const, title: 'Share of the last class in each split', domain: [0, 1] as XY, items: ['train', 'val', 'test'].map(rl => ({ label: rl, value: share(rl)[k - 1] ?? 0, tone: tone(rl) })) })
     rec.f(() => ({ line: 1, note: `${n} samples (X has shape (${n}, 2)), labels shown as digits.`, vars: { 'X.shape': `(${n}, 2)`, 'y.shape': `(${n},)` }, panels: [show([])] }))
     rec.f(() => ({ line: 3, note: `${role.filter(v => v === 'test').length} rows locked away as the test set.`, panels: [show(['test'])] }))
     if (+p.val > 0) rec.f(() => ({ line: 4, note: `${role.filter(v => v === 'val').length} rows for validation: tune hyperparameters here.`, panels: [show(['test', 'val'])] }))
@@ -176,8 +181,8 @@ export const kfold: Algo = {
     const n = pts.length, k = Math.min(+p.k, n - 1), y = labels(pts), nc = nClassesOf(pts), g = rng(42)
     let folds: { tr: number[]; va: number[] }[] = []
     if (p.scheme === 'time') {
-      const size = Math.floor(n / (k + 1))
-      folds = range(k).map(f => ({ tr: range(size * (f + 1)), va: range(size).map(i => size * (f + 1) + i) }))
+      const size = Math.max(1, Math.floor(n / (k + 1))), first = n - k * size // like TimeSeriesSplit: the folds end at the last sample
+      folds = range(k).map(f => ({ tr: range(first + f * size), va: range(size).map(i => first + f * size + i) }))
     } else {
       const order = p.scheme === 'strat' ? range(nc).flatMap(c => g.shuffle(range(n).filter(i => y[i] === c))) : g.shuffle(range(n))
       const fid = new Array(n).fill(0)
@@ -187,12 +192,12 @@ export const kfold: Algo = {
     const scores: number[] = []
     const grid = (upto: number) => ({ kind: 'heat' as const, title: 'Rows = folds, columns = samples (in time order)', legend: [{ tone: 'c0' as const, label: 'train' }, { tone: 'c1' as const, label: 'validation' }], rows: folds.map((_, f) => `fold ${f + 1}`), cols: range(n).map(i => (i % 5 === 0 ? String(i) : '')), scale: 'class' as const, values: folds.map((fd, f) => range(n).map(i => (f > upto ? null : fd.va.includes(i) ? 1 : fd.tr.includes(i) ? 0 : null))), texts: folds.map((_, f) => range(n).map(i => (f <= upto ? String(y[i]) : null))) })
     folds.forEach((fd, f) => {
-      const predict = logisticClassifier(fd.tr.map(i => [pts[i].x, pts[i].y]), fd.tr.map(i => y[i]), nc, { epochs: 200 })
+      const predict = logisticClassifier(fd.tr.map(i => [pts[i].x, pts[i].y]), fd.tr.map(i => y[i]), nc)
       const sc = mean(fd.va.map(i => (predict([pts[i].x, pts[i].y]) === y[i] ? 1 : 0)))
       scores.push(sc)
       const share = range(nc).map(c => fmt(100 * mean(fd.va.map(i => (y[i] === c ? 1 : 0))), 0))
       const mix = nc <= 2 ? `${share[1] ?? 0}%` : `${share.join(' / ')}%`
-      rec.f(() => ({ line: 4, note: `Fold ${f + 1}: train on ${fd.tr.length} rows (blue), validate on ${fd.va.length} (orange). Accuracy ${fmt(sc * 100, 1)}%, ${nc <= 2 ? 'positives in validation' : 'class mix in validation'} ${mix}.`, vars: { fold: f + 1, train: fd.tr.length, val: fd.va.length, score: fmt(sc, 3) }, row: [f + 1, fd.tr.length, fd.va.length, mix, fmt(sc, 3)], panels: [grid(f)] }))
+      rec.f(() => ({ line: 4, note: `Fold ${f + 1}: train on ${fd.tr.length} rows (cyan), validate on ${fd.va.length} (pink). Accuracy ${fmt(sc * 100, 1)}%, ${nc <= 2 ? 'positives in validation' : 'class mix in validation'} ${mix}.`, vars: { fold: f + 1, train: fd.tr.length, val: fd.va.length, score: fmt(sc, 3) }, row: [f + 1, fd.tr.length, fd.va.length, mix, fmt(sc, 3)], panels: [grid(f)] }))
     })
     rec.f(() => ({ line: 5, note: `CV accuracy ${fmt(mean(scores), 3)} ± ${fmt(std(scores), 3)}. ${p.scheme === 'time' ? 'Time order is respected: you never train on the future.' : p.scheme === 'strat' ? 'Each fold keeps the class balance.' : 'Plain KFold can give folds with very different class balance.'}`, panels: [grid(k), { kind: 'bars', title: 'Score per fold', domain: [0, 1], items: scores.map((s, f) => ({ label: `fold ${f + 1}`, value: s, tone: 'c0' })) }] }))
     return { headline: `${p.scheme} CV: ${fmt(mean(scores), 3)} ± ${fmt(std(scores), 3)}`, metrics: { mean: fmt(mean(scores), 3), std: fmt(std(scores), 3) }, columns: ['fold', 'train rows', 'val rows', nc <= 2 ? 'val positives' : 'val class mix', 'accuracy'] }
@@ -204,7 +209,7 @@ export const kfold: Algo = {
 export const eda: Algo = {
   id: 'eda',
   name: 'Exploratory data analysis',
-  topics: ['M015', 'M014', 'M013', 'M016'],
+  topics: ['M015', 'M016'],
   data: 'table',
   params: [{ key: 'bins', label: 'Histogram bins', type: 'range', min: 3, max: 12, step: 1, default: 6 }],
   presets: [{ id: 'people', name: 'Small survey table', make: s => missingTable(s, 14) }],
@@ -237,7 +242,7 @@ export const eda: Algo = {
 export const impute: Algo = {
   id: 'impute',
   name: 'Missing-value imputation',
-  topics: ['M017', 'M016'],
+  topics: ['M017'],
   data: 'table',
   params: [{ key: 'strategy', label: 'Strategy', type: 'select', default: 'median', options: [{ value: 'mean', label: 'mean' }, { value: 'median', label: 'median' }, { value: 'knn', label: 'KNN (k = 2)' }] }],
   presets: [{ id: 'people', name: 'Survey with gaps', make: s => missingTable(s, 10) }],
@@ -392,10 +397,14 @@ export const encoding: Algo = {
 }
 
 // ============ SelectKBest ============
+export function selectData(seed: number) {
+  const g = rng(seed), useful = [0, 3, 5], y = range(80).map(i => i % 2)
+  return { useful, y, X: y.map(c => range(8).map(j => g.normal() + (useful.includes(j) ? (c ? 1 : -1) * (j === 0 ? 1.2 : j === 3 ? 0.8 : 0.5) : 0))) }
+}
 export const selectk: Algo = {
   id: 'selectk',
   name: 'Feature selection (SelectKBest)',
-  topics: ['M022', 'M021'],
+  topics: ['M022'],
   data: 'none',
   params: [{ key: 'k', label: 'k features to keep', type: 'range', min: 1, max: 8, step: 1, default: 3 }, { key: 'seed', label: 'Seed', type: 'range', min: 1, max: 99, step: 1, default: 9 }],
   presets: [{ id: 'f', name: '8 features, 3 informative', make: () => null }],
@@ -405,9 +414,7 @@ export const selectk: Algo = {
     'keep = top k features by F',
   ],
   run(_d, p, rec) {
-    const g = rng(+p.seed), n = 80, d = 8, useful = [0, 3, 5]
-    const y = range(n).map(i => i % 2)
-    const X = y.map(c => range(d).map(j => g.normal() + (useful.includes(j) ? (c ? 1 : -1) * (j === 0 ? 1.2 : j === 3 ? 0.8 : 0.5) : 0)))
+    const n = 80, d = 8, { X, y, useful } = selectData(+p.seed)
     const F = range(d).map(j => {
       const a = X.filter((_, i) => y[i] === 0).map(row => row[j]), b = X.filter((_, i) => y[i] === 1).map(row => row[j]), all = X.map(row => row[j])
       const m = mean(all), between = a.length * (mean(a) - m) ** 2 + b.length * (mean(b) - m) ** 2
@@ -427,7 +434,7 @@ export const selectk: Algo = {
 export const leakage: Algo = {
   id: 'leakage',
   name: 'Data leakage: selection outside CV',
-  topics: ['M023', 'M056'],
+  topics: ['M023'],
   data: 'none',
   params: [{ key: 'features', label: 'Noise features', type: 'range', min: 50, max: 400, step: 50, default: 200 }, { key: 'seed', label: 'Seed', type: 'range', min: 1, max: 99, step: 1, default: 1 }],
   presets: [{ id: 'noise', name: 'Pure noise, random labels', make: () => null }],
@@ -439,13 +446,13 @@ export const leakage: Algo = {
   run(_d, p, rec) {
     const g = rng(+p.seed), n = 60, d = +p.features
     const X = range(n).map(() => range(d).map(() => g.normal())), y = range(n).map(() => (g.next() < 0.5 ? 1 : 0))
-    const corr = (rows: number[], j: number) => { const a = rows.map(i => X[i][j]), b = rows.map(i => y[i]); const ma = mean(a), mb = mean(b); return Math.abs(a.reduce((s, v, k) => s + (v - ma) * (b[k] - mb), 0)) }
-    const top = (rows: number[]) => range(d).sort((a, b) => corr(rows, b) - corr(rows, a)).slice(0, 10)
+    const corr = (rows: number[], j: number) => { const a = rows.map(i => X[i][j]), b = rows.map(i => y[i]), ma = mean(a); return Math.abs(mean(a.map((v, k) => (v - ma) * b[k]))) / ((std(a) * std(b)) || 1) }
+    const top = (rows: number[]) => { const c = range(d).map(j => corr(rows, j)); return range(d).sort((a, b) => c[b] - c[a]).slice(0, 10) }
     const cv = (pick: (tr: number[]) => number[]) => {
       const fid = range(n).map(i => i % 5)
       return mean(range(5).map(f => {
         const tr = range(n).filter(i => fid[i] !== f), va = range(n).filter(i => fid[i] === f), keep = pick(tr)
-        const w = logisticFit(tr.map(i => keep.map(j => X[i][j])), tr.map(i => y[i]), { epochs: 150 })
+        const w = logisticFit(tr.map(i => keep.map(j => X[i][j])), tr.map(i => y[i]))
         return mean(va.map(i => ((logisticProba(w, keep.map(j => X[i][j])) >= 0.5 ? 1 : 0) === y[i] ? 1 : 0)))
       }))
     }

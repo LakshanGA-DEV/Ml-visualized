@@ -97,7 +97,10 @@ export interface TablePanel {
   hiCells?: XY[]
 }
 
-export type Panel = PlanePanel | TreePanel | HeatPanel | GridPanel | BarsPanel | DendroPanel | TablePanel
+/** Fully connected network: weights[l][to][from], drawn as edges coloured by sign and thickened by size. */
+export interface NetPanel { kind: 'net'; title?: string; layers: string[][]; weights: number[][][] }
+
+export type Panel = NetPanel | PlanePanel | TreePanel | HeatPanel | GridPanel | BarsPanel | DendroPanel | TablePanel
 
 export interface Frame {
   /** 1-based line in the algorithm's pseudo-code */

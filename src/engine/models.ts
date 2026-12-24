@@ -1,5 +1,5 @@
 // Plain (non-tracing) learners shared by several tracers.
-import { argmax, dist2, mean, sigmoid, std } from './math'
+import { argmax, dist2, mean, rng, sigmoid, solve, std } from './math'
 import type { Pt } from './types'
 import type { Rng } from './math'
 
@@ -29,33 +29,104 @@ export function autoScaler(X: number[][]): Scaler {
 export const SCALE_NOTE = ' These features are on a large or uneven scale, so they are standardised first (see M019); results are shown in the original units.'
 
 // ---------- logistic regression ----------
-interface LogOpts { lr?: number; epochs?: number; weights?: number[] }
-/** Batch gradient descent; returns [bias, w1, w2, ...] in the units of X. */
-export function logisticFit(X0: number[][], y: number[], o: LogOpts = {}): number[] {
-  const { lr = 0.3, epochs = 300, weights } = o
-  const sc = autoScaler(X0), X = sc.on ? X0.map(sc.apply) : X0
-  const d = X[0]?.length ?? 0
-  const w = new Array(d + 1).fill(0)
-  const sw = weights ? weights.reduce((a, b) => a + b, 0) : X.length
-  for (let e = 0; e < epochs; e++) {
-    const g = new Array(d + 1).fill(0)
-    for (let i = 0; i < X.length; i++) {
-      const p = sigmoid(w[0] + X[i].reduce((s, v, j) => s + v * w[j + 1], 0))
-      const err = (p - y[i]) * (weights ? weights[i] : 1)
-      g[0] += err
-      for (let j = 0; j < d; j++) g[j + 1] += err * X[i][j]
+interface LogOpts { C?: number; weights?: number[] }
+const softplus = (z: number) => (z > 0 ? z + Math.log1p(Math.exp(-z)) : Math.log1p(Math.exp(z)))
+const maxAbs = (a: number[]) => a.reduce((m, v) => Math.max(m, Math.abs(v)), 0)
+
+/**
+ * Minimise a convex function by Newton's method with step halving.
+ * `parts` returns the gradient and Hessian, `cost` the objective.
+ */
+function newton(size: number, parts: (w: number[]) => { g: number[]; H: number[][] }, cost: (w: number[]) => number): number[] {
+  let w: number[] = new Array(size).fill(0), f = cost(w)
+  for (let it = 0; it < 60; it++) {
+    const { g, H } = parts(w)
+    if (maxAbs(g) < 1e-9) break
+    for (let j = 0; j < size; j++) H[j][j] += 1e-9
+    const step = solve(H, g)
+    let t = 1, next = w, fn = Infinity
+    while (t > 1e-8) {
+      next = w.map((v, j) => v - t * step[j]); fn = cost(next)
+      if (fn <= f) break
+      t /= 2
     }
-    for (let j = 0; j <= d; j++) w[j] -= (lr * g[j]) / sw
+    if (!(fn <= f)) break
+    const moved = maxAbs(step) * t
+    w = next; f = fn
+    if (moved < 1e-9 * (1 + maxAbs(w))) break
   }
-  return sc.unscale(w)
+  return w
+}
+
+/**
+ * Exact L2-regularised logistic regression: minimises ½‖w‖² + C·Σ log-loss with a free intercept,
+ * the objective scikit-learn's LogisticRegression uses. Returns [bias, w1, w2, ...].
+ */
+export function logisticFit(X: number[][], y: number[], o: LogOpts = {}): number[] {
+  const { C = 1, weights } = o, d = X[0]?.length ?? 0, n = X.length
+  const z = (w: number[], x: number[]) => { let s = w[0]; for (let j = 0; j < d; j++) s += w[j + 1] * x[j]; return s }
+  const cost = (w: number[]) => {
+    let s = 0
+    for (let i = 0; i < n; i++) { const v = z(w, X[i]); s += (weights ? weights[i] : 1) * (softplus(v) - y[i] * v) }
+    let r = 0
+    for (let j = 1; j <= d; j++) r += w[j] * w[j]
+    return C * s + r / 2
+  }
+  const parts = (w: number[]) => {
+    const g = new Array(d + 1).fill(0), H = Array.from({ length: d + 1 }, () => new Array(d + 1).fill(0))
+    for (let i = 0; i < n; i++) {
+      const p = 1 / (1 + Math.exp(-z(w, X[i]))), c = C * (weights ? weights[i] : 1), e = c * (p - y[i]), q = c * p * (1 - p)
+      for (let a = 0; a <= d; a++) {
+        const xa = a ? X[i][a - 1] : 1
+        g[a] += e * xa
+        for (let b = 0; b <= a; b++) H[a][b] += q * xa * (b ? X[i][b - 1] : 1)
+      }
+    }
+    for (let a = 0; a <= d; a++) { for (let b = 0; b < a; b++) H[b][a] = H[a][b]; if (a) { g[a] += w[a]; H[a][a] += 1 } }
+    return { g, H }
+  }
+  return newton(d + 1, parts, cost)
 }
 export const logisticProba = (w: number[], x: number[]) => sigmoid(w[0] + x.reduce((s, v, j) => s + v * w[j + 1], 0))
 
-/** Logistic classifier for any number of classes: one model for two classes, one-vs-rest for more. */
+export const softmaxOf = (z: number[]) => { const m = Math.max(...z), e = z.map(v => Math.exp(v - m)), s = e.reduce((a, b) => a + b, 0); return e.map(v => v / s) }
+
+/** Exact multinomial logistic regression with the same objective as scikit-learn. One [bias, w...] row per class. */
+export function softmaxFit(X: number[][], y: number[], k: number, C = 1): number[][] {
+  const d = (X[0]?.length ?? 0) + 1, n = X.length, R = X.map(x => [1, ...x])
+  const scores = (w: number[], i: number) => Array.from({ length: k }, (_, c) => { let s = 0; for (let j = 0; j < d; j++) s += w[c * d + j] * R[i][j]; return s })
+  const cost = (w: number[]) => {
+    let s = 0, r = 0
+    for (let i = 0; i < n; i++) { const z = scores(w, i), m = Math.max(...z); s += m + Math.log(z.reduce((a, v) => a + Math.exp(v - m), 0)) - z[y[i]] }
+    w.forEach((v, j) => { if (j % d) r += v * v })
+    return C * s + r / 2
+  }
+  const parts = (w: number[]) => {
+    const D = k * d, g = new Array(D).fill(0), H = Array.from({ length: D }, () => new Array(D).fill(0))
+    for (let i = 0; i < n; i++) {
+      const p = softmaxOf(scores(w, i))
+      for (let a = 0; a < k; a++) {
+        const e = C * (p[a] - (y[i] === a ? 1 : 0))
+        for (let j = 0; j < d; j++) g[a * d + j] += e * R[i][j]
+        for (let b = 0; b < k; b++) {
+          const q = C * p[a] * ((a === b ? 1 : 0) - p[b])
+          for (let j = 0; j < d; j++) for (let l = 0; l < d; l++) H[a * d + j][b * d + l] += q * R[i][j] * R[i][l]
+        }
+      }
+    }
+    for (let j = 0; j < D; j++) { if (j % d) { g[j] += w[j]; H[j][j] += 1 } else H[j][j] += 1e-7 } // intercepts are only defined up to a shift
+    return { g, H }
+  }
+  const w = newton(k * d, parts, cost)
+  return Array.from({ length: k }, (_, c) => w.slice(c * d, (c + 1) * d))
+}
+export const linearScores = (W: number[][], x: number[]) => W.map(w => w.reduce((s, v, j) => s + v * (j ? x[j - 1] : 1), 0))
+
+/** Logistic classifier for any number of classes: a sigmoid for two, softmax for more. */
 export function logisticClassifier(X: number[][], y: number[], nClasses: number, o: LogOpts = {}): (x: number[]) => number {
   if (nClasses <= 2) { const w = logisticFit(X, y, o); return x => (logisticProba(w, x) >= 0.5 ? 1 : 0) }
-  const W = Array.from({ length: nClasses }, (_, c) => logisticFit(X, y.map(v => (v === c ? 1 : 0)), o))
-  return x => argmax(W.map(w => logisticProba(w, x)))
+  const W = softmaxFit(X, y, nClasses, o.C)
+  return x => argmax(linearScores(W, x))
 }
 
 // ---------- k nearest neighbours ----------
@@ -65,6 +136,33 @@ export function knnPredict(train: Pt[], x: number, y: number, k: number): number
   for (const { p } of near) votes[p.label ?? 0] = (votes[p.label ?? 0] ?? 0) + 1
   let best = 0, bc = -1
   for (const [c, v] of Object.entries(votes)) if (v > bc) { bc = v; best = +c }
+  return best
+}
+
+// ---------- k-means ----------
+/** k-means++ with several restarts, keeping the lowest inertia, like KMeans(n_init=...). */
+export function kmeansFit(pts: Pt[], k: number, restarts = 10, seed = 1): { lab: number[]; C: [number, number][]; inertia: number } {
+  const g = rng(seed), n = pts.length
+  let best = { lab: new Array<number>(n).fill(0), C: [] as [number, number][], inertia: Infinity }
+  for (let t = 0; t < restarts; t++) {
+    const first = pts[g.int(n)]
+    let C: [number, number][] = [[first.x, first.y]]
+    while (C.length < k) {
+      const d = pts.map(q => Math.min(...C.map(c => dist2(q.x, q.y, c[0], c[1]))))
+      let u = g.next() * d.reduce((a, b) => a + b, 0), i = 0
+      while (u > d[i] && i < n - 1) { u -= d[i]; i++ }
+      C.push([pts[i].x, pts[i].y])
+    }
+    let lab: number[] = []
+    for (let it = 0; it < 100; it++) {
+      const next = pts.map(q => argmax(C.map(c => -dist2(q.x, q.y, c[0], c[1]))))
+      if (next.every((v, i) => v === lab[i])) break
+      lab = next
+      C = C.map((c, j) => { const m = pts.filter((_, i) => lab[i] === j); return m.length ? [mean(m.map(q => q.x)), mean(m.map(q => q.y))] : c })
+    }
+    const inertia = pts.reduce((s, q, i) => s + dist2(q.x, q.y, C[lab[i]][0], C[lab[i]][1]), 0)
+    if (inertia < best.inertia - 1e-12) best = { lab, C, inertia }
+  }
   return best
 }
 
