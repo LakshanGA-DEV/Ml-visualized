@@ -2,6 +2,8 @@
 
 [![MIT License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
+**[Live demo](https://ml-visualized-spartanz8.vercel.app/)**: runs in your browser, nothing to install.
+
 **See, play and understand machine learning.** 85 lessons, 84 step-by-step visualizers, animated tours of every topic and a lab for fair model comparisons, all in the browser. No server, no account, no upload.
 
 ![Home screen with the menu, the 3D decision boundary and the concept cards](docs/screenshots/home.png)
