@@ -421,7 +421,7 @@ footer{
 }
 .wordmark .wm{
   font-family:var(--display);font-weight:700;text-transform:uppercase;letter-spacing:-.03em;
-  font-size:clamp(3rem,12.6vw,12rem);line-height:.85;white-space:nowrap;
+  font-size:clamp(2.2rem,11.6vw,12rem);line-height:.85;white-space:nowrap;
   background:linear-gradient(92deg,var(--cyan),var(--pink) 55%,var(--gold));
   -webkit-background-clip:text;background-clip:text;color:transparent;
   transform:translateY(.18em);
