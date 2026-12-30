@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+**Added**
+- A landing page at `/landing.html`, linked from the menu as About.
+
 ## 2.1.0: concept tours for all 85 topics
 
 **Added**

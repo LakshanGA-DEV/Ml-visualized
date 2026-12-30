@@ -142,6 +142,7 @@ export default function Shell({ children }: { children: ReactNode }) {
         <Link to="/" className="brand" aria-label="ML Visualizer, home"><Logo /><span>ML<br />Visualizer</span></Link>
         <nav className="side-nav" aria-label="Main">
           {NAV.map(n => <NavLink key={n.to} to={n.to} end={n.to === '/'}><Icon name={n.icon} size={27} /><span>{n.label}</span></NavLink>)}
+          <a href="landing.html"><Icon name="sparkle" size={27} /><span>About</span></a>
         </nav>
         <Waves />
       </aside>
