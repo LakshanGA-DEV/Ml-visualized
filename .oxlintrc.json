@@ -11,5 +11,5 @@
     "react/set-state-in-effect": "off",
     "unicorn/no-new-array": "off"
   },
-  "ignorePatterns": ["dist"]
+  "ignorePatterns": ["dist", "public/landing.js"]
 }
